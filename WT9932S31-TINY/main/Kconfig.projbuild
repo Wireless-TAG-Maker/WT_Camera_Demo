@@ -1,0 +1,22 @@
+menu "S31 factory"
+    choice WT_FACTORY_SENSOR
+        prompt "DVP camera module"
+        default WT_FACTORY_SENSOR_GC2145
+        config WT_FACTORY_SENSOR_GC2145
+            bool "GC2145 (1280 x 720)"
+        config WT_FACTORY_SENSOR_OV3660
+            bool "OV3660 (640 x 480)"
+            select CAMERA_OV3660
+            select CAMERA_OV3660_DVP_YUV422_YUYV_640X480_10FPS
+    endchoice
+
+    config WT_FACTORY_ENABLE_SD_RECORDING
+        bool "Enable offline MJPEG AVI recording"
+        default n
+
+    config WT_FACTORY_SEGMENT_SECONDS
+        int "Maximum seconds per AVI"
+        depends on WT_FACTORY_ENABLE_SD_RECORDING
+        range 5 300
+        default 60
+endmenu

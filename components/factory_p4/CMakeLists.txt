@@ -1,0 +1,18 @@
+set(requires factory_io esp_hal_lcd esp_psram esp_timer lvgl__lvgl)
+set(sources factory_p4.c panel_ui.c panel_wireless.c panel_wifi_qr.c panel_radio_art.c panel_mixer.c panel_brand.c panel_probe.c)
+if(NOT CONFIG_WT_FACTORY_P4_UVC)
+    list(APPEND sources panel_scanout.c)
+    list(APPEND requires esp_driver_ppa)
+endif()
+if(CONFIG_WT_FACTORY_P4_PREVIEW_720P60)
+    list(APPEND sources sc2336_preview.c)
+endif()
+idf_component_register(SRCS ${sources}
+                       EMBED_FILES "assets/wireless_tag.bgra" INCLUDE_DIRS "include"
+                       PRIV_REQUIRES ${requires} REQUIRED_IDF_TARGETS esp32p4)
+# Only the P4 factory carries this IDF 6.1 workaround for an unplugged DSI panel.
+target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lcd_panel_io_rx_param")
+if(CONFIG_WT_FACTORY_P4_PREVIEW_720P60)
+    target_link_options(${COMPONENT_LIB} INTERFACE
+        "-Wl,--wrap=esp_cam_sensor_set_format" "-Wl,-u,__wrap_esp_cam_sensor_set_format")
+endif()

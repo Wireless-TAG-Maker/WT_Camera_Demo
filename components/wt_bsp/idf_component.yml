@@ -1,0 +1,44 @@
+license: Apache-2.0
+
+dependencies:
+  idf: ">=6.1"
+  wt_bsp_sdmmc:
+    path: features/wt_bsp_sdmmc
+    require: public
+    matches:
+      - if: '$CONFIG{WT_BSP_DEP_SDMMC} == "y"'
+  wt_bsp_rgb:
+    path: features/wt_bsp_rgb
+    require: public
+    matches:
+      - if: '$CONFIG{WT_BSP_DEP_RGB} == "y"'
+  wt_bsp_button:
+    path: features/wt_bsp_button
+    require: public
+    matches:
+      - if: '$CONFIG{WT_BSP_DEP_BUTTON} == "y"'
+  wt_bsp_dsi:
+    path: features/wt_bsp_dsi
+    require: public
+    matches:
+      - if: '$CONFIG{WT_BSP_DEP_DSI} == "y"'
+  wt_bsp_i2c:
+    path: features/wt_bsp_i2c
+    require: public
+    matches:
+      - if: '$CONFIG{WT_BSP_DEP_I2C} == "y"'
+  wt_bsp_touch:
+    path: features/wt_bsp_touch
+    require: public
+    matches:
+      - if: '$CONFIG{WT_BSP_DEP_TOUCH} == "y"'
+  wt_bsp_csi:
+    path: features/wt_bsp_csi
+    require: public
+    matches:
+      - if: '$CONFIG{WT_BSP_DEP_CSI} == "y"'
+  wt_bsp_dvp:
+    path: features/wt_bsp_dvp
+    require: public
+    matches:
+      - if: '$CONFIG{WT_BSP_DEP_DVP} == "y"'

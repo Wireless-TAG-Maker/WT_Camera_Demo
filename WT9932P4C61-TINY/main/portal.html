@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <title>Wi-Fi 配网 · WT9932P4C61-TINY</title>
+  <style>
+    :root {
+      color-scheme: light; font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+      color: #192b3a; background: #eef3f6; --muted: #4c6273; --line: #c9d5de; --brand: #00569d;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 18px 14px 32px; padding-bottom: max(32px, env(safe-area-inset-bottom)); }
+    main { max-width: 470px; margin: auto; }
+    header, .section-head, .network, .row, .brand { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    header { padding: 5px 2px 15px; border-bottom: 1px solid var(--line); }
+    .brand { color: var(--brand); font-size: 15px; font-weight: 750; }
+    .model { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    h1 { margin: 22px 0 3px; font-size: 32px; letter-spacing: -.04em; line-height: 1.15; }
+    h2 { margin: 0; font-size: 18px; letter-spacing: -.025em; }
+    p { margin: 6px 0; line-height: 1.5; }
+    .lead, .state { color: var(--muted); font-size: 14px; }
+    .card { margin: 16px 0 0; background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 16px; }
+    button, input { font: inherit; }
+    button { cursor: pointer; touch-action: manipulation; }
+    button:disabled { cursor: default; opacity: .58; }
+    :focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
+    .small { min-height: 38px; border: 0; background: #eaf2f8; border-radius: 8px; padding: 5px 12px; font-weight: 650; color: var(--brand); }
+    #networks { max-height: 192px; overflow-y: auto; }
+    .network { width: 100%; text-align: start; border: 0; background: transparent; padding: 11px 6px; border-bottom: 1px solid #e4ecf1; }
+    .network:last-child { border-bottom: 0; }
+    .network[aria-pressed="true"] { background: #e1eef8; color: #15466c; }
+    .network-name { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .security { font-size: 12px; color: var(--muted); white-space: nowrap; }
+    .meter { display: inline-flex; gap: 2px; align-items: end; width: 18px; height: 16px; flex: none; }
+    .meter i { width: 4px; background: #d2dce4; border-radius: 1px; }
+    .meter .lit { background: #45749a; }
+    .meter i:nth-child(1) { height: 5px; } .meter i:nth-child(2) { height: 9px; } .meter i:nth-child(3) { height: 14px; }
+    fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+    label { display: block; margin: 13px 0 6px; font-weight: 650; font-size: 14px; }
+    input { width: 100%; min-width: 0; min-height: 44px; padding: 9px 11px; color: inherit; background: #fafcfd; border: 1px solid #788c9b; border-radius: 8px; font-size: 16px; }
+    .row { gap: 6px; } .row input { flex: 1; } .row button { min-height: 44px; flex: none; }
+    .primary { width: 100%; min-height: 46px; border-radius: 9px; margin-top: 16px; border: 1px solid var(--brand); background: var(--brand); color: #fff; font-weight: 700; }
+    .state:empty { display: none; } .state { margin: 8px 0 0; } .error { color: #a23524; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <header><span class="brand">Wireless-Tag</span><span class="model">WT9932P4C61-TINY</span></header>
+    <h1>Wi-Fi 配网</h1>
+    <p class="lead">为开发板选择要连接的 2.4 GHz 网络。</p>
+
+    <section class="card" id="discovery" hidden aria-labelledby="nearby-title">
+      <div class="section-head"><h2 id="nearby-title">附近的网络</h2><button class="small" type="button" id="refresh">刷新</button></div>
+      <div id="networks" aria-label="扫描到的网络"></div>
+      <p class="state" id="scan-state" role="status"></p>
+    </section>
+
+    <form class="card" method="post" action="/join" autocomplete="off">
+      <h2>连接网络</h2>
+      <fieldset id="fields">
+        <label for="ssid">网络名称 (SSID)</label>
+        <input id="ssid" name="ssid" required maxlength="32" placeholder="选择上方网络，或手动输入" dir="auto" autocapitalize="none" spellcheck="false">
+        <div id="password-group">
+          <label for="password">Wi-Fi 密码</label>
+          <div class="row"><input id="password" name="password" type="password" maxlength="63" placeholder="开放网络可留空" autocapitalize="none" spellcheck="false">
+            <button type="button" id="reveal" class="small" aria-label="显示密码" aria-pressed="false" hidden>显示</button></div>
+        </div>
+        <button type="submit" class="primary" id="join">连接</button>
+      </fieldset>
+      <p class="state" id="join-state" role="status"></p>
+    </form>
+  </main>
+  <script>
+    const byId = id => document.getElementById(id);
+    const form = document.querySelector("form");
+    const networks = byId("networks");
+    const ssid = byId("ssid");
+    const password = byId("password");
+    const reveal = byId("reveal");
+    const refresh = byId("refresh");
+    const join = byId("join");
+    let selected = null;
+    let submitting = false;
+    let scanTimer;
+
+    function feedback(id, message, error = false) {
+      const target = byId(id);
+      target.textContent = message;
+      target.classList.toggle("error", error);
+    }
+
+    function showPassword(show) {
+      password.type = show ? "text" : "password";
+      reveal.textContent = show ? "隐藏" : "显示";
+      reveal.setAttribute("aria-label", show ? "隐藏密码" : "显示密码");
+      reveal.setAttribute("aria-pressed", String(show));
+    }
+
+    function selectNetwork(network) {
+      if (submitting) return;
+      if ((selected && selected.ssid) !== (network && network.ssid) ||
+          (selected && network && selected.secure !== network.secure)) {
+        password.value = "";
+        showPassword(false);
+      }
+      selected = network;
+      if (network) ssid.value = network.ssid;
+      ssid.setCustomValidity("");
+      password.setCustomValidity("");
+      password.required = !!network && network.secure;
+      byId("password-group").hidden = !!network && !network.secure;
+      for (const row of networks.children) {
+        row.setAttribute("aria-pressed", String(!!network && row.dataset.ssid === network.ssid));
+      }
+      feedback("join-state", "");
+      if (network && network.secure) password.focus();
+    }
+
+    function renderNetworks(items) {
+      const fragment = document.createDocumentFragment();
+      for (const network of items) {
+        if (!network.ssid) continue;
+        const row = document.createElement("button");
+        row.type = "button";
+        row.className = "network";
+        row.dataset.ssid = network.ssid;
+        row.setAttribute("aria-pressed", String(!!selected && selected.ssid === network.ssid));
+        const name = document.createElement("bdi");
+        name.className = "network-name";
+        name.textContent = network.ssid;
+        const security = document.createElement("span");
+        security.className = "security";
+        security.textContent = network.secure ? "已加密" : "开放";
+        const strength = network.rssi >= -60 ? 3 : network.rssi >= -75 ? 2 : 1;
+        const meter = document.createElement("span");
+        meter.className = "meter";
+        meter.setAttribute("role", "img");
+        meter.setAttribute("aria-label", ["", "信号弱", "信号中等", "信号强"][strength]);
+        for (let i = 0; i < 3; i++) {
+          const bar = document.createElement("i");
+          if (i < strength) bar.className = "lit";
+          meter.appendChild(bar);
+        }
+        row.append(name, security, meter);
+        row.addEventListener("click", () => selectNetwork(network));
+        fragment.appendChild(row);
+      }
+      networks.replaceChildren(fragment);
+    }
+
+    async function request(url, options) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 9000);
+      try {
+        return await fetch(url, {cache: "no-store", ...options, signal: controller.signal});
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+
+    async function scan(force) {
+      clearTimeout(scanTimer);
+      if (submitting) return;
+      refresh.disabled = true;
+      feedback("scan-state", "正在扫描附近网络…");
+      try {
+        const response = await request(force ? "/scan?refresh=1" : "/scan");
+        if (!response.ok) throw Error();
+        const result = await response.json();
+        if (!Array.isArray(result.networks)) throw Error();
+        if (submitting) return;
+        if (result.networks.length || !result.scanning) renderNetworks(result.networks);
+        if (result.scanning) {
+          scanTimer = setTimeout(() => scan(false), 1200);
+        } else {
+          feedback("scan-state", networks.childElementCount ? "" : "没有发现网络，可以刷新或手动输入名称。");
+          refresh.disabled = false;
+        }
+      } catch {
+        if (!submitting) {
+          feedback("scan-state", "扫描失败，请刷新或手动输入网络名称。", true);
+          refresh.disabled = false;
+        }
+      }
+    }
+
+    ssid.addEventListener("input", () => selectNetwork(null));
+    password.addEventListener("input", () => {
+      password.setCustomValidity("");
+      feedback("join-state", "");
+    });
+    reveal.addEventListener("click", () => showPassword(password.type === "password"));
+    refresh.addEventListener("click", () => scan(true));
+
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (submitting) return;
+      const nameSize = new Blob([ssid.value]).size;
+      const keySize = new Blob([password.value]).size;
+      ssid.setCustomValidity(nameSize > 32 ? "网络名称最长为 32 字节。" : "");
+      password.setCustomValidity(keySize > 63 || (keySize > 0 && keySize < 8) ? "密码长度应为 8 至 63 字节。" : "");
+      if (!form.reportValidity()) return;
+
+      submitting = true;
+      clearTimeout(scanTimer);
+      const body = new URLSearchParams({ssid: ssid.value, password: password.value});
+      byId("fields").disabled = true;
+      refresh.disabled = true;
+      feedback("scan-state", "");
+      join.textContent = "正在连接…";
+      feedback("join-state", "正在发送网络配置…");
+      let failure = "未收到开发板确认。请查看屏幕上的连接状态，或重新连接配置热点后再试。";
+      try {
+        const response = await request("/join", {method: "POST", body});
+        if (!response.ok) {
+          failure = response.status === 400 ? "网络名称或密码无效，请检查后再试。" : "开发板暂时无法处理配置，请稍后重试。";
+          throw Error();
+        }
+        password.value = "";
+        showPassword(false);
+        feedback("join-state", "配置已提交。请查看开发板屏幕上的连接结果。");
+      } catch {
+        submitting = false;
+        byId("fields").disabled = false;
+        refresh.disabled = false;
+        join.textContent = "连接";
+        feedback("join-state", failure, true);
+      }
+    });
+
+    byId("discovery").hidden = false;
+    reveal.hidden = false;
+    scan(false);
+  </script>
+</body>
+</html>

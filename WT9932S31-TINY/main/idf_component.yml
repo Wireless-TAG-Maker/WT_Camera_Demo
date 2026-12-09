@@ -1,0 +1,10 @@
+dependencies:
+  espressif/esp_cam_sensor:
+    version: "2.7.0"
+    matches:
+      - if: '$CONFIG{WT_FACTORY_SENSOR_OV3660} == True'
+  media_avi:
+    path: "../../components/media_avi"
+    require: private
+    matches:
+      - if: '$CONFIG{WT_FACTORY_ENABLE_SD_RECORDING} == True'

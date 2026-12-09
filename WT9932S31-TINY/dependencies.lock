@@ -1,0 +1,77 @@
+dependencies:
+  espressif/led_strip:
+    component_hash: 027f68f2b57b0dca1d68dff6cc1139d9093825aa808c2bc3ca42bb2ce530fce9
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.2'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 3.1.1
+  espressif/tinyusb:
+    component_hash: 95e10bf67a64897daadb95681c032cfbbdc77240931fc23f47709a254a3db290
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    targets:
+    - esp32s2
+    - esp32s3
+    - esp32p4
+    - esp32h4
+    - esp32s31
+    version: 0.21.0~6
+  idf:
+    source:
+      type: idf
+    version: 6.1.0
+  wt_bsp_button:
+    dependencies: []
+    source:
+      path: ../components/wt_bsp/features/wt_bsp_button
+      type: local
+    version: '*'
+  wt_bsp_dvp:
+    dependencies: []
+    source:
+      path: ../components/wt_bsp/features/wt_bsp_dvp
+      type: local
+    version: '*'
+  wt_bsp_i2c:
+    dependencies: []
+    source:
+      path: ../components/wt_bsp/features/wt_bsp_i2c
+      type: local
+    version: '*'
+  wt_bsp_rgb:
+    dependencies:
+    - name: idf
+      version: '>=6.1'
+    - name: espressif/led_strip
+      require: private
+      version: ^3.0.3
+    source:
+      path: ../components/wt_bsp/features/wt_bsp_rgb
+      type: local
+    version: '*'
+  wt_bsp_sdmmc:
+    dependencies: []
+    source:
+      path: ../components/wt_bsp/features/wt_bsp_sdmmc
+      type: local
+    version: '*'
+direct_dependencies:
+- espressif/tinyusb
+- idf
+- wt_bsp_button
+- wt_bsp_dvp
+- wt_bsp_i2c
+- wt_bsp_rgb
+- wt_bsp_sdmmc
+manifest_hash: 5e0716f8f45de904b727999aa750793468f2ed3d1f7ac385cffb499904270afc
+target: esp32s31
+version: 3.0.0

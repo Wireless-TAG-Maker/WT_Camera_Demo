@@ -1,0 +1,17 @@
+# ESP-IDF build output and downloaded components
+build/
+build-*/
+build_*/
+managed_components/
+sdkconfig
+sdkconfig.old
+sdkconfig.bak
+compile_commands.json
+
+# Local tooling
+__pycache__/
+*.py[cod]
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

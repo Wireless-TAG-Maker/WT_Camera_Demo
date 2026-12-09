@@ -1,0 +1,33 @@
+menu "P4 factory"
+    config WT_FACTORY_SC2336_FULL_FRAME
+        bool
+        default y
+        select CAMERA_SC2336_MIPI_RAW8_1920X1080_30FPS
+
+    config WT_FACTORY_PANEL_FONTS
+        bool
+        default y
+        select LV_FONT_MONTSERRAT_20
+        select LV_FONT_MONTSERRAT_28
+        select LV_FONT_MONTSERRAT_36 if WT_BSP_BOARD_WT9932P4C61_TINY
+
+    config WT_FACTORY_P4_UVC
+        bool "Send CSI video to USB instead of the display"
+        default n
+
+    config WT_FACTORY_P4_PREVIEW_720P60
+        bool "Use the SC2336 720p60 window for local preview"
+        depends on WT_BSP_BOARD_WT9932P4C61_TINY && !WT_FACTORY_P4_UVC
+        default n
+        select CAMERA_SC2336_MIPI_RAW10_1280X720_60FPS
+        help
+            Use the sensor's central 1280x720 window at 60 frames per second.
+            The default reads 1920x1080 at 30 frames per second to obtain
+            the largest 4:3 field of view for the display.
+
+    config WT_FACTORY_WIFI_QR
+        bool
+        default y if WT_BSP_BOARD_WT9932P4C61_TINY
+        select LV_USE_CANVAS
+        select LV_USE_QRCODE
+endmenu

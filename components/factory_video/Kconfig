@@ -1,0 +1,16 @@
+menu "Factory USB device"
+    config WT_FACTORY_USB_VID
+        hex "USB vendor ID"
+        range 0x0001 0xfffe
+        default 0xcafe
+        help
+            TinyUSB example VID for local development. Set your assigned VID for distribution.
+
+    config WT_FACTORY_USB_PID
+        hex "USB product ID"
+        range 0x0001 0xfffe
+        default 0x4041 if IDF_TARGET_ESP32S31
+        default 0x4040
+        help
+            The composite camera/CDC and video-only profiles use distinct product IDs.
+endmenu
