@@ -274,7 +274,7 @@ static size_t build_index_entries(media_avi_muxer_t *muxer)
 static esp_err_t build_header(media_avi_muxer_t *muxer, bool final)
 {
     uint64_t interval = US_PER_SECOND / muxer->nominal_fps;
-    if (muxer->frames > 1) {
+    if (!muxer->fixed_playback_rate && muxer->frames > 1) {
         interval = (uint64_t)(muxer->last_timestamp_us - muxer->first_timestamp_us) / (muxer->frames - 1);
     }
     if (interval == 0 || interval > UINT32_MAX) {

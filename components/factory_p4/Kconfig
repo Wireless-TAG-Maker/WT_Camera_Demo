@@ -11,6 +11,12 @@ menu "P4 factory"
         select LV_FONT_MONTSERRAT_28
         select LV_FONT_MONTSERRAT_36 if WT_BSP_BOARD_WT9932P4C61_TINY
 
+    config WT_FACTORY_GALLERY_DECODERS
+        bool
+        default y
+        select LV_USE_TJPGD
+        select LV_USE_LODEPNG
+
     config WT_FACTORY_P4_UVC
         bool "Send CSI video to USB instead of the display"
         default n

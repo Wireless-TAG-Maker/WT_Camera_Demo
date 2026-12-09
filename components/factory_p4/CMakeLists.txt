@@ -1,8 +1,9 @@
-set(requires factory_io esp_hal_lcd esp_psram esp_timer lvgl__lvgl)
-set(sources factory_p4.c panel_ui.c panel_wireless.c panel_wifi_qr.c panel_radio_art.c panel_mixer.c panel_brand.c panel_probe.c)
+set(requires factory_io esp_hal_lcd esp_psram esp_timer fatfs lvgl__lvgl)
+set(sources factory_p4.c panel_ui.c panel_wireless.c panel_wifi_qr.c panel_radio_art.c panel_mixer.c
+    panel_brand.c panel_probe.c panel_files.c panel_photo_view.c)
 if(NOT CONFIG_WT_FACTORY_P4_UVC)
-    list(APPEND sources panel_scanout.c)
-    list(APPEND requires esp_driver_ppa)
+    list(APPEND sources panel_scanout.c panel_capture.c panel_capture_file.c panel_shutter.c)
+    list(APPEND requires esp_driver_ppa esp_driver_jpeg)
 endif()
 if(CONFIG_WT_FACTORY_P4_PREVIEW_720P60)
     list(APPEND sources sc2336_preview.c)

@@ -16,6 +16,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdbool.h>
 
 #include "wt_pipeline.h"
 
@@ -144,6 +145,9 @@ typedef struct {
      * @brief 由封装器维护的内部流状态。
      */
     unsigned state;
+
+    /** Use nominal_fps throughout the stream for interval capture. */
+    bool fixed_playback_rate;
 } media_avi_muxer_t;
 
 /* ==================== [Global Prototypes] ================================= */

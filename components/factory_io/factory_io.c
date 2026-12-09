@@ -6,7 +6,9 @@
 
 #include <inttypes.h>
 #include <stdio.h>
+#include "esp_log.h"
 #include "esp_vfs_fat.h"
+#include "sdkconfig.h"
 #include "wt_bsp.h"
 
 esp_err_t factory_disk_info(factory_disk_t *disk)
@@ -23,7 +25,20 @@ esp_err_t factory_disk_mount(factory_disk_t *disk)
         return ESP_ERR_INVALID_ARG;
     }
     wt_bsp_sdmmc_t sd = wt_bsp_get_handle(WT_BSP_DEVICE_SDMMC);
+#if CONFIG_IDF_TARGET_ESP32P4
+    wt_bsp_sdmmc_bus_info_t bus;
+    if (wt_bsp_sdmmc_get_bus_info(sd, &bus) == ESP_OK) {
+        return factory_disk_info(disk);
+    }
+    /* Negotiate High Speed as in the P4 board benchmark. IDF retains Default
+       Speed for cards that do not support the High Speed switch function. */
+    esp_err_t err = wt_bsp_sdmmc_mount_with_speed(sd, FACTORY_SD_ROOT, WT_BSP_SDMMC_SPEED_HIGH);
+    if (err == ESP_OK && wt_bsp_sdmmc_get_bus_info(sd, &bus) == ESP_OK) {
+        ESP_LOGI("factory_io", "SD bus: %u-bit, %d kHz", bus.width, bus.freq_khz);
+    }
+#else
     esp_err_t err = wt_bsp_sdmmc_mount(sd, FACTORY_SD_ROOT);
+#endif
     return err == ESP_OK ? factory_disk_info(disk) : err;
 }
 

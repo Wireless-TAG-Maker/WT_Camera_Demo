@@ -24,6 +24,8 @@
 #include "factory_video.h"
 _Static_assert(PANEL_CAPTURE_W == FACTORY_VIDEO_WIDTH && PANEL_CAPTURE_H == FACTORY_VIDEO_HEIGHT,
                "CSI dimensions must match the advertised USB video profile");
+#else
+#include "panel_capture.h"
 #endif
 
 #define PIXELS (PANEL_CAPTURE_W * PANEL_CAPTURE_H)
@@ -36,6 +38,14 @@ static const char *TAG = "p4_factory";
 #define CAPTURE_BUFFERS 3
 #endif
 static EXT_RAM_BSS_ATTR uint8_t s_capture[CAPTURE_BUFFERS][PIXELS * 2] __attribute__((aligned(128)));
+/* ESP Video accepts the current USERPTR address each time the slot is requeued. */
+static wt_bsp_csi_buffer_t s_capture_slots[] = {
+    {.data = s_capture[0], .size = sizeof(s_capture[0])},
+    {.data = s_capture[1], .size = sizeof(s_capture[1])},
+#if !CONFIG_WT_FACTORY_P4_UVC
+    {.data = s_capture[2], .size = sizeof(s_capture[2])},
+#endif
+};
 
 static bool is_capture_mode(const esp_cam_sensor_format_t *format)
 {
@@ -112,15 +122,7 @@ static esp_err_t open_camera(wt_bsp_csi_t csi, i2c_master_bus_handle_t bus)
                             fmt.pixel_format == fourcc &&
                             (!fmt.bytes_per_line || fmt.bytes_per_line == fmt.width * 2),
                         ESP_ERR_NOT_SUPPORTED, TAG, "Expected packed frame in the selected mode");
-    /* The CSI driver borrows this descriptor array until capture stops. */
-    static const wt_bsp_csi_buffer_t buffers[] = {
-        {.data = s_capture[0], .size = sizeof(s_capture[0])},
-        {.data = s_capture[1], .size = sizeof(s_capture[1])},
-#if !CONFIG_WT_FACTORY_P4_UVC
-        {.data = s_capture[2], .size = sizeof(s_capture[2])},
-#endif
-    };
-    return wt_bsp_csi_start(csi, buffers, CAPTURE_BUFFERS);
+    return wt_bsp_csi_start(csi, s_capture_slots, CAPTURE_BUFFERS);
 }
 
 static wt_bsp_rgb_color_t hardware_color(bool panel, bool camera, bool disk, bool radio)
@@ -175,6 +177,12 @@ static esp_err_t consume_frame(wt_bsp_csi_t csi, bool panel)
 #else
         if (panel) {
             panel_ui_preview(frame.data);
+            for (size_t i = 0; i < CAPTURE_BUFFERS; ++i) {
+                if (s_capture_slots[i].data == frame.data) {
+                    panel_capture_frame(&s_capture_slots[i].data);
+                    break;
+                }
+            }
         }
 #endif
     }
@@ -193,7 +201,7 @@ void factory_p4_run(const factory_radio_t *radio)
     wt_bsp_csi_t csi = wt_bsp_get_handle(WT_BSP_DEVICE_CSI);
     wt_bsp_button_t button = wt_bsp_get_handle(WT_BSP_DEVICE_BUTTON);
     factory_disk_t disk;
-    const bool disk_ok = factory_disk_mount(&disk) == ESP_OK;
+    bool disk_ok = factory_disk_mount(&disk) == ESP_OK;
     if (disk_ok) {
         char total[32], available[32];
         factory_format_gb(total, sizeof(total), disk.total_bytes);
@@ -252,6 +260,11 @@ void factory_p4_run(const factory_radio_t *radio)
         const bool healthy = capture && last_frame && now - last_frame < CAMERA_TIMEOUT_US;
         if (healthy != camera_ok) {
             camera_ok = healthy;
+#if !CONFIG_WT_FACTORY_P4_UVC
+            if (!camera_ok) {
+                panel_capture_camera_lost();
+            }
+#endif
             ESP_LOGI(TAG, "CSI %ux%u: %s", (unsigned)PANEL_CAPTURE_W, (unsigned)PANEL_CAPTURE_H,
                      camera_ok ? "receiving frames" : "no frames");
             led_dirty = true;
@@ -268,6 +281,10 @@ void factory_p4_run(const factory_radio_t *radio)
             }
         }
         if (now >= next_status) {
+            if (panel && disk_ok != panel_ui_disk_mounted()) {
+                disk_ok = panel_ui_disk_mounted();
+                led_dirty = true;
+            }
             factory_wifi_status_t wifi = {.state = FACTORY_WIFI_OFFLINE};
             if (radio_started) {
                 radio->status(&wifi);

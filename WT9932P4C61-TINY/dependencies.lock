@@ -304,6 +304,12 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 9.3.0
+  media_avi:
+    dependencies: []
+    source:
+      path: ../components/media_avi
+      type: local
+    version: '*'
   wt_bsp_button:
     dependencies: []
     source:
@@ -375,6 +381,7 @@ direct_dependencies:
 - espressif/esp_wifi_remote
 - idf
 - lvgl/lvgl
+- media_avi
 - wt_bsp_button
 - wt_bsp_csi
 - wt_bsp_dsi
@@ -382,6 +389,6 @@ direct_dependencies:
 - wt_bsp_rgb
 - wt_bsp_sdmmc
 - wt_bsp_touch
-manifest_hash: 2ea27fd673b7fc171e28285dee4ea6498e2c1eb1a459fa1109e02388c7b21444
+manifest_hash: 14c00bf2e7e5013dd50393c5bb02986b1cdac3b8f0858b2a540c7ea6ca555a92
 target: esp32p4
 version: 3.0.0

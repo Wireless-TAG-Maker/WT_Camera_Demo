@@ -33,6 +33,9 @@ int panel_ui_sample_fps(unsigned captured, int64_t elapsed_us);
 /** Update camera health, measured FPS (-1 between samples), and optional radio status. */
 void panel_ui_status(bool camera_ready, int fps, const factory_wifi_status_t *wifi);
 
+/** Latest SD probe result, including a retry initiated from the storage card. */
+bool panel_ui_disk_mounted(void);
+
 /** @brief Toggle wireless details on a short BOOT press when touch is unavailable. */
 void panel_ui_boot_click(void);
 

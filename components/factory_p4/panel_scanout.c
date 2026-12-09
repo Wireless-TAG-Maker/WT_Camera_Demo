@@ -40,6 +40,12 @@ _Static_assert(STAGE_H * ROTATED_SCALE_16 / 16 == PANEL_WIDTH &&
 _Static_assert(PANEL_HINT_X >= PANEL_VIDEO_X && PANEL_HINT_Y >= PANEL_VIDEO_Y &&
                PANEL_HINT_X + PANEL_HINT_W <= PANEL_VIDEO_X + PANEL_VIDEO_W &&
                PANEL_HINT_Y + PANEL_HINT_H <= PANEL_VIDEO_Y + PANEL_VIDEO_H, "Button must fit the viewfinder");
+_Static_assert(PANEL_BACK_X >= 0 && PANEL_BACK_Y >= 0 &&
+               PANEL_BACK_X + PANEL_BACK_SIZE < PANEL_CAPTURE_INFO_X &&
+               PANEL_CAPTURE_INFO_X + PANEL_CAPTURE_INFO_W <= PANEL_WIDTH &&
+               PANEL_MODES_X >= 0 && PANEL_MODES_X + PANEL_MODES_W <= PANEL_WIDTH &&
+               PANEL_MODES_Y + PANEL_MODES_H < PANEL_SHUTTER_Y &&
+               PANEL_SHUTTER_Y + PANEL_SHUTTER_SIZE <= PANEL_HEIGHT, "Capture controls must fit the LCD");
 
 typedef struct {
     int x1, y1, x2, y2; /* Ending coordinates are exclusive. */
@@ -146,21 +152,15 @@ static esp_err_t scale_camera_crop(const void *src, ppa_out_pic_blk_config_t out
     return ppa_do_scale_rotate_mirror(s_srm, &op);
 }
 
-static esp_err_t draw_window(const void *src, uint8_t *dst)
+/* Composite only the opaque LVGL controls after the blocking PPA operation, keeping
+   the surrounding pixels and rounded corners live. LCD submission writes them back. */
+static void overlay_controls(uint8_t *dst, int x, int y, int w, int h, int radius)
 {
-    const ppa_out_pic_blk_config_t out = {
-        .buffer = dst, .buffer_size = FRAME_BYTES, .pic_w = PANEL_WIDTH, .pic_h = PANEL_HEIGHT,
-        .block_offset_x = PANEL_VIDEO_X, .block_offset_y = PANEL_VIDEO_Y, .srm_cm = PPA_SRM_COLOR_MODE_RGB888,
-    };
-    ESP_RETURN_ON_ERROR(scale_camera_crop(src, out, PANEL_PREVIEW_SCALE_16), TAG, "Scale viewfinder");
-
-    /* PPA invalidates the destination before DMA and the call above waits for completion.
-       Restore the LVGL button inside its rounded outline. The LCD submission writes it back. */
-    for (int row = 0; row < PANEL_HINT_H; ++row) {
-        int edge = MIN(row, PANEL_HINT_H - 1 - row);
+    for (int row = 0; row < h; ++row) {
+        int edge = MIN(row, h - 1 - row);
         int inset = 0;
-        if (edge < PANEL_HINT_RADIUS) {
-            const int diameter = PANEL_HINT_RADIUS * 2;
+        if (edge < radius) {
+            const int diameter = radius * 2;
             const int dy = diameter - 1 - 2 * edge;
             int dx = diameter - 1;
             while (dx * dx + dy * dy > diameter * diameter) {
@@ -168,9 +168,19 @@ static esp_err_t draw_window(const void *src, uint8_t *dst)
                 dx -= 2;
             }
         }
-        size_t start = ((PANEL_HINT_Y + row) * PANEL_WIDTH + PANEL_HINT_X + inset) * BPP;
-        memcpy(dst + start, s_canvas + start, (PANEL_HINT_W - 2 * inset) * BPP);
+        size_t start = ((y + row) * PANEL_WIDTH + x + inset) * BPP;
+        memcpy(dst + start, s_canvas + start, (w - 2 * inset) * BPP);
     }
+}
+
+static esp_err_t draw_window(const void *src, uint8_t *dst)
+{
+    const ppa_out_pic_blk_config_t out = {
+        .buffer = dst, .buffer_size = FRAME_BYTES, .pic_w = PANEL_WIDTH, .pic_h = PANEL_HEIGHT,
+        .block_offset_x = PANEL_VIDEO_X, .block_offset_y = PANEL_VIDEO_Y, .srm_cm = PPA_SRM_COLOR_MODE_RGB888,
+    };
+    ESP_RETURN_ON_ERROR(scale_camera_crop(src, out, PANEL_PREVIEW_SCALE_16), TAG, "Scale viewfinder");
+    overlay_controls(dst, PANEL_HINT_X, PANEL_HINT_Y, PANEL_HINT_W, PANEL_HINT_H, PANEL_HINT_RADIUS);
     return ESP_OK;
 }
 
@@ -202,6 +212,11 @@ static esp_err_t draw_fullscreen(const void *src, uint8_t *dst)
         rotate.out.block_offset_y = half * (PANEL_HEIGHT / 2);
         ESP_RETURN_ON_ERROR(ppa_do_scale_rotate_mirror(s_srm, &rotate), TAG, "Rotate fullscreen half");
     }
+    overlay_controls(dst, PANEL_BACK_X, PANEL_BACK_Y, PANEL_BACK_SIZE, PANEL_BACK_SIZE, PANEL_BACK_SIZE / 2);
+    overlay_controls(dst, PANEL_CAPTURE_INFO_X, PANEL_CAPTURE_INFO_Y,
+                     PANEL_CAPTURE_INFO_W, PANEL_CAPTURE_INFO_H, PANEL_CAPTURE_INFO_H / 2);
+    overlay_controls(dst, PANEL_MODES_X, PANEL_MODES_Y, PANEL_MODES_W, PANEL_MODES_H, PANEL_MODES_H / 2);
+    overlay_controls(dst, PANEL_SHUTTER_X, PANEL_SHUTTER_Y, PANEL_SHUTTER_SIZE, PANEL_SHUTTER_SIZE, PANEL_SHUTTER_SIZE / 2);
     return ESP_OK;
 }
 
@@ -258,11 +273,13 @@ esp_err_t panel_scanout_present(const void *rgb565, panel_scanout_view_t view)
     if (!s_dsi) {
         return ESP_ERR_INVALID_STATE;
     }
-    if ((unsigned)view > PANEL_SCANOUT_FULL || (view != PANEL_SCANOUT_UI && !rgb565)) {
+    bool video = view == PANEL_SCANOUT_WINDOW || view == PANEL_SCANOUT_FULL;
+    if ((unsigned)view > PANEL_SCANOUT_BLACK || (video && !rgb565)) {
         return ESP_ERR_INVALID_ARG;
     }
     scan_buffer_t *front = &s_buffers[s_front];
-    if (view == PANEL_SCANOUT_UI && front->view == view && front->dirty.x1 >= front->dirty.x2) {
+    if (front->view == view && (view == PANEL_SCANOUT_BLACK ||
+        (view == PANEL_SCANOUT_UI && front->dirty.x1 >= front->dirty.x2))) {
         return ESP_OK;
     }
 
@@ -270,7 +287,11 @@ esp_err_t panel_scanout_present(const void *rgb565, panel_scanout_view_t view)
        third is free for composition while those two finish. DPI starts on buffer 0. */
     unsigned next = (s_front + 1) % NUM_BUFFERS;
     scan_buffer_t *buffer = &s_buffers[next];
-    if (view != PANEL_SCANOUT_FULL) {
+    if (view == PANEL_SCANOUT_BLACK) {
+        /* Blank the controls and viewfinder together. The LCD keeps scanning
+           this buffer while CSI supplies the full-resolution photo to the encoder. */
+        memset(buffer->pixels, 0, FRAME_BYTES);
+    } else if (view != PANEL_SCANOUT_FULL) {
         ESP_RETURN_ON_ERROR(restore_ui(buffer, view), TAG, "Restore UI");
     }
     buffer->dirty = s_full_area; /* Retry from the canvas if composition or submission fails. */
@@ -291,7 +312,7 @@ esp_err_t panel_scanout_present(const void *rgb565, panel_scanout_view_t view)
     s_front = next;
     buffer->view = view;
     buffer->dirty = s_clean;
-    buffer->video_pending = view != PANEL_SCANOUT_UI;
+    buffer->video_pending = video;
     buffer->submitted_at = atomic_load_explicit(&s_dma_frames, memory_order_relaxed);
     return ESP_OK;
 }

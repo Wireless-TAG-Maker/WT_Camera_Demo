@@ -13,6 +13,7 @@ typedef enum {
     PANEL_SCANOUT_UI,
     PANEL_SCANOUT_WINDOW,
     PANEL_SCANOUT_FULL,
+    PANEL_SCANOUT_BLACK,
 } panel_scanout_view_t;
 
 /** Open on an initialized 480x640 RGB888 DSI panel with three native frame buffers. */
