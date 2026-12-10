@@ -68,7 +68,9 @@ static EXT_RAM_BSS_ATTR uint8_t s_canvas[PANEL_WIDTH * PANEL_HEIGHT * HUD_BPP]
 static uint16_t s_first_ink[PANEL_HEIGHT]; /* Leftmost nonzero alpha, UINT16_MAX for a clear row. */
 static bool s_canvas_is_hud;
 static const uint8_t *s_hint_bgra;
+#if PANEL_ISP_CROP
 static EXT_RAM_BSS_ATTR uint8_t s_stage[STAGE_BYTES] __attribute__((aligned(STAGE_ALIGNMENT)));
+#endif
 static wt_bsp_dsi_t s_dsi;
 static ppa_client_handle_t s_srm, s_blend;
 static scan_buffer_t s_buffers[NUM_BUFFERS];
@@ -168,22 +170,22 @@ void panel_scanout_patch(int x, int y, int w, int h, const uint8_t *pixels, size
     }
 }
 
-static esp_err_t scale_camera_crop(const void *src, ppa_out_pic_blk_config_t out, unsigned scale_16)
+static esp_err_t scale_camera_crop(const void *src, ppa_out_pic_blk_config_t out,
+                                   unsigned scale_16, unsigned row_step)
 {
     const float scale = scale_16 / 16.0f;
-    /* Each DMA row spans two captured rows. Read one row of each pair across the
-       full sensor height, then compensate in scale_y to preserve the aspect ratio. */
+    /* Sample evenly across the full sensor height and compensate the row pitch in scale_y. */
     const ppa_srm_oper_config_t op = {
         .in = {
             .buffer = src,
-            .pic_w = PANEL_CAPTURE_W * SOURCE_ROW_STEP, .pic_h = PANEL_CAPTURE_H / SOURCE_ROW_STEP,
+            .pic_w = PANEL_CAPTURE_W * row_step, .pic_h = PANEL_CAPTURE_H / row_step,
             .block_offset_x = PANEL_CAPTURE_CROP_X, .block_w = PANEL_CROP_W,
-            .block_h = PANEL_CAPTURE_H / SOURCE_ROW_STEP,
+            .block_h = PANEL_CAPTURE_H / row_step,
             .srm_cm = PPA_SRM_COLOR_MODE_RGB565,
         },
         .out = out,
         .rotation_angle = PPA_SRM_ROTATION_ANGLE_0,
-        .scale_x = scale, .scale_y = scale * SOURCE_ROW_STEP,
+        .scale_x = scale, .scale_y = scale * row_step,
         .mode = PPA_TRANS_MODE_BLOCKING,
     };
     return ppa_do_scale_rotate_mirror(s_srm, &op);
@@ -217,7 +219,13 @@ static esp_err_t draw_window(const void *src, uint8_t *dst)
         .buffer = dst, .buffer_size = FRAME_BYTES, .pic_w = PANEL_WIDTH, .pic_h = PANEL_HEIGHT,
         .block_offset_x = PANEL_VIDEO_X, .block_offset_y = PANEL_VIDEO_Y, .srm_cm = PPA_SRM_COLOR_MODE_RGB888,
     };
-    ESP_RETURN_ON_ERROR(scale_camera_crop(src, out, PANEL_PREVIEW_SCALE_16), TAG, "Scale viewfinder");
+#if PANEL_ISP_CROP
+    const unsigned row_step = SOURCE_ROW_STEP;
+#else
+    /* The v1 ISP delivers the full row. Sample 240 or 270 rows for the 270-row window. */
+    const unsigned row_step = panel_preview_high_speed() ? 3 : 4;
+#endif
+    ESP_RETURN_ON_ERROR(scale_camera_crop(src, out, PANEL_PREVIEW_SCALE_16, row_step), TAG, "Scale viewfinder");
     const ppa_in_pic_blk_config_t hint = {
         .buffer = s_hint_bgra, .pic_w = PANEL_HINT_W, .pic_h = PANEL_HINT_H,
         .block_w = PANEL_HINT_W, .block_h = PANEL_HINT_H, .blend_cm = PPA_BLEND_COLOR_MODE_ARGB8888,
@@ -225,7 +233,7 @@ static esp_err_t draw_window(const void *src, uint8_t *dst)
     return blend_layer(dst, PANEL_HINT_X, PANEL_HINT_Y, hint);
 }
 
-#if PANEL_PREVIEW_SELECTABLE
+#if PANEL_ISP_CROP
 /* The PPA truncates each scaled block. At 11/16, 45 columns yield exactly 30
  * LCD rows and 30 columns yield 20. Both edges and the centre therefore land
  * at their 2/3 coordinates, with less than one pixel of drift inside a strip. */
@@ -260,18 +268,15 @@ static esp_err_t draw_fullscreen_fast(const void *src, uint8_t *dst)
     }
     return ESP_OK;
 }
-#endif
 
 static esp_err_t draw_fullscreen(const void *src, uint8_t *dst)
 {
-#if PANEL_PREVIEW_SELECTABLE
     if (panel_preview_high_speed()) return draw_fullscreen_fast(src, dst);
-#endif
     const ppa_out_pic_blk_config_t stage = {
         .buffer = s_stage, .buffer_size = sizeof(s_stage), .pic_w = STAGE_W, .pic_h = STAGE_H,
         .srm_cm = PPA_SRM_COLOR_MODE_RGB565,
     };
-    ESP_RETURN_ON_ERROR(scale_camera_crop(src, stage, STAGE_SCALE_16), TAG, "Scale fullscreen source");
+    ESP_RETURN_ON_ERROR(scale_camera_crop(src, stage, STAGE_SCALE_16, SOURCE_ROW_STEP), TAG, "Scale fullscreen source");
 
     /* PPA truncates each scaled block. At 19/16 each 270x405 half rotates into
        exactly 480x320, whereas rotating the entire 540x405 would require 641 rows. */
@@ -295,6 +300,66 @@ static esp_err_t draw_fullscreen(const void *src, uint8_t *dst)
     }
     return ESP_OK;
 }
+#else
+/* On v1, CSI writes the entire sensor frame to PSRAM. Rotate and scale its
+   centred 4:3 crop straight into the LCD buffer to avoid an intermediate frame.
+   The PPA truncates each tile and accepts scales in multiples of 1/16. */
+typedef struct {
+    uint16_t pixels;
+    uint8_t scale_16;
+} scaled_span_t;
+
+static esp_err_t draw_fullscreen(const void *src, uint8_t *dst)
+{
+    /* Each list spans the full source axis. Source columns become 640 LCD
+       rows; sampled source rows become 480 LCD columns in reverse order. */
+    static const scaled_span_t fast_cols[] = {
+        {32, 10}, {128, 11}, {64, 10}, {128, 11}, {64, 10}, {128, 11},
+        {64, 10}, {128, 11}, {64, 10}, {128, 11}, {32, 10},
+    };
+    static const scaled_span_t wide_cols[] = {
+        {32, 8}, {432, 7}, {48, 8}, {416, 7}, {48, 8}, {432, 7}, {32, 8},
+    };
+    static const scaled_span_t fast_rows[] = {{120, 64}};
+    static const scaled_span_t wide_rows[] = {{48, 35}, {120, 36}, {48, 35}};
+    const bool fast = panel_preview_high_speed();
+    const unsigned row_step = fast ? 6 : 5;
+    const scaled_span_t *cols = fast ? fast_cols : wide_cols;
+    const scaled_span_t *rows = fast ? fast_rows : wide_rows;
+    const size_t num_cols = fast ? sizeof(fast_cols) / sizeof(*cols) : sizeof(wide_cols) / sizeof(*cols);
+    const size_t num_rows = fast ? sizeof(fast_rows) / sizeof(*rows) : sizeof(wide_rows) / sizeof(*rows);
+    ppa_srm_oper_config_t op = {
+        .in = {
+            .buffer = src, .pic_w = PANEL_CAPTURE_W * row_step, .pic_h = PANEL_CAPTURE_H / row_step,
+            .srm_cm = PPA_SRM_COLOR_MODE_RGB565,
+        },
+        .out = {
+            .buffer = dst, .buffer_size = FRAME_BYTES, .pic_w = PANEL_WIDTH, .pic_h = PANEL_HEIGHT,
+            .srm_cm = PPA_SRM_COLOR_MODE_RGB888,
+        },
+        .rotation_angle = PPA_SRM_ROTATION_ANGLE_270,
+        .mode = PPA_TRANS_MODE_BLOCKING,
+    };
+    unsigned right = PANEL_WIDTH;
+    for (size_t y = 0; y < num_rows; ++y) {
+        right -= rows[y].pixels * rows[y].scale_16 / 16;
+        op.in.block_h = rows[y].pixels;
+        op.scale_y = rows[y].scale_16 / 16.0f;
+        op.out.block_offset_x = right;
+        op.in.block_offset_x = PANEL_CAPTURE_CROP_X;
+        op.out.block_offset_y = 0;
+        for (size_t x = 0; x < num_cols; ++x) {
+            op.in.block_w = cols[x].pixels;
+            op.scale_x = cols[x].scale_16 / 16.0f;
+            ESP_RETURN_ON_ERROR(ppa_do_scale_rotate_mirror(s_srm, &op), TAG, "Render fullscreen tile");
+            op.in.block_offset_x += cols[x].pixels;
+            op.out.block_offset_y += cols[x].pixels * cols[x].scale_16 / 16;
+        }
+        op.in.block_offset_y += rows[y].pixels;
+    }
+    return ESP_OK;
+}
+#endif
 
 static esp_err_t blend_hud_rows(uint8_t *dst, int y, int height)
 {

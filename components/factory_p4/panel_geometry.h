@@ -36,7 +36,7 @@ enum {
 #define PANEL_CROP_X ((P4_CAMERA_WIDTH - PANEL_CROP_W) / 2)
 
 /* Rev. 3 P4 viewfinders can crop in the ISP. Older P4s crop at PPA input. */
-#if PANEL_PREVIEW_SELECTABLE
+#if PANEL_PREVIEW_SELECTABLE && CONFIG_ESP32P4_REV_MIN_FULL >= 300
 #define PANEL_ISP_CROP 1
 #define PANEL_BUFFER_WIDTH(width, height) PANEL_CROP_WIDTH(height)
 #else

@@ -3,7 +3,7 @@
  * @brief Bound the ST7102 ID read on an empty or unresponsive DSI connector.
  */
 #include "panel_ui.h"
-#include "panel_preview_mode.h"
+#include "panel_geometry.h"
 
 #include "esp_lcd_panel_io.h"
 #include "esp_timer.h"
@@ -76,10 +76,14 @@ esp_err_t factory_panel_open(wt_bsp_dsi_t dsi)
     const wt_bsp_dsi_open_options_t options = {
         .num_frame_buffers = 3,
 #if PANEL_PREVIEW_SELECTABLE
-        /* 71.4 Hz leaves headroom for 60 FPS without restarting the display
-           when switching between the two SC2336 frame rates. */
         .pixel_clock_source = MIPI_DSI_DPI_CLK_SRC_PLL_F160M,
+#if PANEL_ISP_CROP
+        /* 71.4 Hz leaves headroom for the cropped 60 FPS CSI stream. */
         .pixel_clock_mhz = 160.0f / 5.0f,
+#else
+        /* 59.5 Hz leaves more PSRAM bandwidth for v1's full-width CSI stream. */
+        .pixel_clock_mhz = 160.0f / 6.0f,
+#endif
 #endif
     };
     esp_err_t err = wt_bsp_dsi_open_with_options(dsi, &options);

@@ -1,7 +1,7 @@
 menu "P4 factory"
     config WT_FACTORY_P4_SELECTABLE_PREVIEW
         bool
-        default y if (WT_BSP_BOARD_WT9932P4C61_TINY || WT_BSP_BOARD_WT9932P4X_TINY) && !WT_FACTORY_P4_UVC
+        default y if !WT_FACTORY_P4_UVC
 
     config WT_FACTORY_SC2336_FULL_FRAME
         bool

@@ -16,6 +16,7 @@ idf_component_register(SRCS ${sources}
                                    "assets/panel_glyphs.a4"
                        INCLUDE_DIRS "include"
                        PRIV_REQUIRES ${requires} REQUIRED_IDF_TARGETS esp32p4)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/Kconfig")
 # Only the P4 factory carries this IDF 6.1 workaround for an unplugged DSI panel.
 target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lcd_panel_io_rx_param")
 if(CONFIG_WT_FACTORY_P4_SELECTABLE_PREVIEW)
