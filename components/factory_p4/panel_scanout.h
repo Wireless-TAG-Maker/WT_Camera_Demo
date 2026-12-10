@@ -4,6 +4,8 @@
  */
 #pragma once
 
+#include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
 #include "panel_geometry.h"
@@ -13,14 +15,15 @@ typedef enum {
     PANEL_SCANOUT_UI,
     PANEL_SCANOUT_WINDOW,
     PANEL_SCANOUT_FULL,
+    PANEL_SCANOUT_NO_SIGNAL,
     PANEL_SCANOUT_BLACK,
 } panel_scanout_view_t;
 
-/** Open on an initialized 480x640 RGB888 DSI panel with three native frame buffers. */
-esp_err_t panel_scanout_start(wt_bsp_dsi_t dsi);
+/** Open on a 480x640 RGB888 DSI panel. hint_bgra is a persistent packed PANEL_HINT_W x PANEL_HINT_H layer. */
+esp_err_t panel_scanout_start(wt_bsp_dsi_t dsi, const uint8_t *hint_bgra);
 
-/** Update a packed RGB888 (B, G, R in memory) rectangle of the persistent UI. */
-void panel_scanout_patch(int x, int y, int w, int h, const uint8_t *bgr);
+/** Update the current LVGL canvas. The camera HUD uses BGRA8888, other pages BGR888. */
+void panel_scanout_patch(int x, int y, int w, int h, const uint8_t *pixels, size_t stride, bool camera_hud);
 
 /** Present from the UI owner task. A video view borrows a packed RGB565 capture buffer for this call. */
 esp_err_t panel_scanout_present(const void *rgb565, panel_scanout_view_t view);

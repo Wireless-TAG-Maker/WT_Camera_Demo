@@ -43,7 +43,7 @@ static esp_err_t close_stream(void *context);
 static esp_err_t push_frame(void *context, const wt_pipeline_data_t *input);
 static esp_err_t pull_stream(void *context, wt_pipeline_data_t *output, wt_pipeline_stream_result_t *result);
 static esp_err_t finish_stream(void *context);
-static esp_err_t build_header(media_avi_muxer_t *muxer, bool final);
+static esp_err_t build_header(media_avi_muxer_t *muxer, bool final, int64_t end_us);
 static size_t build_index_entries(media_avi_muxer_t *muxer);
 static void put_le16(uint8_t *output, uint16_t value);
 static void put_le32(uint8_t *output, uint32_t value);
@@ -115,7 +115,7 @@ static esp_err_t open_stream(void *context)
     muxer->pending_chunk_size = 0;
     muxer->index_position = 0;
 
-    esp_err_t ret = build_header(muxer, false);
+    esp_err_t ret = build_header(muxer, false, 0);
     if (ret == ESP_OK) {
         muxer->state = AVI_STREAM_HEADER;
     }
@@ -132,7 +132,15 @@ static esp_err_t close_stream(void *context)
 
 static esp_err_t push_frame(void *context, const wt_pipeline_data_t *input)
 {
-    media_avi_muxer_t *muxer = context;
+    return media_avi_muxer_push_frame_at(context, input, esp_timer_get_time());
+}
+
+esp_err_t media_avi_muxer_push_frame_at(media_avi_muxer_t *muxer, const wt_pipeline_data_t *input,
+                                        int64_t timestamp_us)
+{
+    if (muxer == NULL || input == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
     if (muxer->state != AVI_STREAM_FRAMES || muxer->pending_chunk_size != 0) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -154,7 +162,6 @@ static esp_err_t push_frame(void *context, const wt_pipeline_data_t *input)
     if (chunk_size > muxer->chunk_capacity || final_size > INT32_MAX) {
         return ESP_ERR_INVALID_SIZE;
     }
-    const int64_t timestamp_us = esp_timer_get_time();
     if (jpeg[0] != 0xff || jpeg[1] != 0xd8 || jpeg[length - 2] != 0xff || jpeg[length - 1] != 0xd9 ||
             timestamp_us < 0 || (muxer->frames != 0 && timestamp_us <= muxer->last_timestamp_us)) {
         return ESP_ERR_INVALID_ARG;
@@ -236,13 +243,20 @@ static esp_err_t pull_stream(void *context, wt_pipeline_data_t *output, wt_pipel
 
 static esp_err_t finish_stream(void *context)
 {
-    media_avi_muxer_t *muxer = context;
+    return media_avi_muxer_finish_at(context, 0);
+}
+
+esp_err_t media_avi_muxer_finish_at(media_avi_muxer_t *muxer, int64_t end_us)
+{
+    if (muxer == NULL || end_us < 0 || (end_us && end_us < muxer->last_timestamp_us)) {
+        return ESP_ERR_INVALID_ARG;
+    }
     if (muxer->state != AVI_STREAM_FRAMES || muxer->pending_chunk_size != 0) {
         return ESP_ERR_INVALID_STATE;
     }
 
     /* 输入结束后帧数和索引长度才确定，此时生成供文件开头回写的头部。 */
-    esp_err_t ret = build_header(muxer, true);
+    esp_err_t ret = build_header(muxer, true, end_us);
     if (ret == ESP_OK) {
         muxer->state = AVI_STREAM_INDEX_HEADER;
     }
@@ -271,11 +285,17 @@ static size_t build_index_entries(media_avi_muxer_t *muxer)
     return (size_t)count * AVI_INDEX_ENTRY_SIZE;
 }
 
-static esp_err_t build_header(media_avi_muxer_t *muxer, bool final)
+static esp_err_t build_header(media_avi_muxer_t *muxer, bool final, int64_t end_us)
 {
     uint64_t interval = US_PER_SECOND / muxer->nominal_fps;
-    if (!muxer->fixed_playback_rate && muxer->frames > 1) {
-        interval = (uint64_t)(muxer->last_timestamp_us - muxer->first_timestamp_us) / (muxer->frames - 1);
+    if (!muxer->fixed_playback_rate) {
+        if (muxer->frames && end_us > muxer->first_timestamp_us) {
+            /* AVI stores a single timebase. Include the last frame's hold
+               through stop/rollover so the whole segment plays in real time. */
+            interval = (uint64_t)(end_us - muxer->first_timestamp_us) / muxer->frames;
+        } else if (muxer->frames > 1) {
+            interval = (uint64_t)(muxer->last_timestamp_us - muxer->first_timestamp_us) / (muxer->frames - 1);
+        }
     }
     if (interval == 0 || interval > UINT32_MAX) {
         return ESP_ERR_INVALID_SIZE;

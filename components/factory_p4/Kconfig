@@ -3,6 +3,7 @@ menu "P4 factory"
         bool
         default y
         select CAMERA_SC2336_MIPI_RAW8_1920X1080_30FPS
+        select LV_USE_CANVAS if !WT_FACTORY_P4_UVC
 
     config WT_FACTORY_PANEL_FONTS
         bool
@@ -20,6 +21,13 @@ menu "P4 factory"
     config WT_FACTORY_P4_UVC
         bool "Send CSI video to USB instead of the display"
         default n
+
+    config WT_FACTORY_CAMERA_ENGLISH
+        bool "Use English as the initial display language"
+        default n
+        help
+            Display English until a language is selected on the dashboard.
+            With this option off, first boot uses Simplified Chinese.
 
     config WT_FACTORY_P4_PREVIEW_720P60
         bool "Use the SC2336 720p60 window for local preview"

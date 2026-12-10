@@ -163,6 +163,15 @@ typedef struct {
  */
 wt_pipeline_processor_t media_avi_muxer_node(media_avi_muxer_t *muxer);
 
+/** Push a JPEG with its monotonic capture time, before encoding and storage
+ *  latency. Pull the resulting chunk through the normal stream interface. */
+esp_err_t media_avi_muxer_push_frame_at(media_avi_muxer_t *muxer, const wt_pipeline_data_t *input,
+                                        int64_t timestamp_us);
+
+/** End a real-time segment at the supplied boundary (stop or the next
+ *  segment's first frame). Zero retains the measured mean frame interval. */
+esp_err_t media_avi_muxer_finish_at(media_avi_muxer_t *muxer, int64_t end_us);
+
 /**
  * @brief 借用最终头部，用于回写到字节流的起始位置。
  * @param[in] muxer 正常返回 WT_PIPELINE_STREAM_DRAINED 后的封装器。

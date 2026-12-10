@@ -14,7 +14,7 @@
 #include <unistd.h>
 #include "esp_heap_caps.h"
 
-#define MOVIE_FPS 10U
+#define TIMELAPSE_PLAYBACK_FPS 10U
 #define PANEL_PHOTO_PREFIX "IMG"
 #define PANEL_MOVIE_PREFIX "VID"
 #define SEGMENT_FRAMES 3600U
@@ -109,15 +109,18 @@ static esp_err_t drain(panel_capture_file_t *f, bool finish)
     }
 }
 
-esp_err_t panel_capture_file_open(panel_capture_file_t *f, bool movie, size_t jpeg_capacity)
+esp_err_t panel_capture_file_open(panel_capture_file_t *f, panel_capture_file_kind_t kind, size_t jpeg_capacity)
 {
     *f = (panel_capture_file_t){0};
+    bool movie = kind != PANEL_FILE_PHOTO;
     esp_err_t err = reserve_file(f, movie);
     if (err != ESP_OK || !movie) {
         return err;
     }
     f->mux = (media_avi_muxer_t){
-        .width = PANEL_CROP_W, .height = PANEL_CAPTURE_H, .nominal_fps = MOVIE_FPS, .fixed_playback_rate = true,
+        .width = PANEL_CROP_W, .height = PANEL_CAPTURE_H,
+        .nominal_fps = kind == PANEL_FILE_VIDEO ? PANEL_CAPTURE_VIDEO_FPS : TIMELAPSE_PLAYBACK_FPS,
+        .fixed_playback_rate = kind == PANEL_FILE_TIMELAPSE,
         .index_capacity = SEGMENT_FRAMES, .chunk_capacity = jpeg_capacity + MEDIA_AVI_CHUNK_OVERHEAD,
     };
     f->mux.chunk_buffer = heap_caps_malloc(f->mux.chunk_capacity, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -128,7 +131,7 @@ esp_err_t panel_capture_file_open(panel_capture_file_t *f, bool movie, size_t jp
         err = drain(f, false);
     }
     if (err != ESP_OK) {
-        panel_capture_file_close(f, false);
+        panel_capture_file_close(f, false, 0);
     }
     return err;
 }
@@ -176,20 +179,20 @@ static esp_err_t write_photo(FILE *out, const uint8_t *jpeg, size_t size)
     return ESP_OK;
 }
 
-esp_err_t panel_capture_file_write(panel_capture_file_t *f, const uint8_t *jpeg, size_t size)
+esp_err_t panel_capture_file_write(panel_capture_file_t *f, const uint8_t *jpeg, size_t size, int64_t sampled_us)
 {
     if (!f->avi.stream) {
         return write_photo(f->stream, jpeg, size);
     }
     const wt_pipeline_data_t input = {.data = jpeg, .size = size};
-    esp_err_t err = f->avi.stream->push(&f->mux, &input);
+    esp_err_t err = media_avi_muxer_push_frame_at(&f->mux, &input, sampled_us);
     return err == ESP_OK ? drain(f, false) : err;
 }
 
-static esp_err_t finish_avi(panel_capture_file_t *f)
+static esp_err_t finish_avi(panel_capture_file_t *f, int64_t end_us)
 {
     wt_pipeline_data_t header;
-    esp_err_t err = f->avi.stream->finish(&f->mux);
+    esp_err_t err = media_avi_muxer_finish_at(&f->mux, end_us);
     if (err == ESP_OK) {
         err = drain(f, true);
     }
@@ -203,14 +206,14 @@ static esp_err_t finish_avi(panel_capture_file_t *f)
     return err;
 }
 
-esp_err_t panel_capture_file_close(panel_capture_file_t *f, bool publish)
+esp_err_t panel_capture_file_close(panel_capture_file_t *f, bool publish, int64_t end_us)
 {
     esp_err_t err = ESP_OK;
     if (!f->stream) {
         return ESP_OK;
     }
     if (publish && f->avi.stream) {
-        err = finish_avi(f);
+        err = finish_avi(f, end_us);
     }
     if (publish && err == ESP_OK && (fflush(f->stream) || fsync(fileno(f->stream)))) {
         err = ESP_FAIL;
@@ -223,6 +226,7 @@ esp_err_t panel_capture_file_close(panel_capture_file_t *f, bool publish)
         /* FatFs refuses to rename onto an existing final file. */
         if (rename(f->temp_path, f->final_path) != 0) {
             err = ESP_FAIL;
+            unlink(f->temp_path);
         }
     } else {
         unlink(f->temp_path);

@@ -1,5 +1,5 @@
 /** @file panel_photo_view.c
- *  @brief Decode bounded SD images directly into an aspect-fitted RGB565 preview.
+ *  @brief Decode SD photos into bounded, oriented RGB565 textures for viewing and zooming.
  */
 #include "panel_photo_view.h"
 
@@ -31,25 +31,36 @@ bool panel_photo_supported(const char *name)
     return ext && (!strcasecmp(ext, ".jpg") || !strcasecmp(ext, ".jpeg") || !strcasecmp(ext, ".png"));
 }
 
-static esp_err_t allocate_photo(decode_t *ctx, unsigned w, unsigned h, unsigned max_pixels)
+static bool supported_size(unsigned w, unsigned h, unsigned max_pixels)
 {
-    if (!w || !h || w > max_pixels / h) {
-        return ESP_ERR_INVALID_SIZE;
-    }
+    return w && h && w <= max_pixels / h;
+}
+
+static esp_err_t allocate_photo(decode_t *ctx, unsigned w, unsigned h)
+{
     const bool transpose = ctx->orientation >= 5;
     const unsigned limit_w = transpose ? PANEL_PHOTO_HEIGHT : PANEL_PHOTO_WIDTH;
     const unsigned limit_h = transpose ? PANEL_PHOTO_WIDTH : PANEL_PHOTO_HEIGHT;
+    const bool fit_width = (uint64_t)w * limit_h >= (uint64_t)h * limit_w;
+    const unsigned native = fit_width ? w : h;
+    const unsigned fit = fit_width ? limit_w : limit_h;
+    /* Keep native detail up to the largest useful zoom. If a second texture or
+       the PNG decoder already occupies PSRAM, try a smaller one down to fit. */
+    const unsigned levels = LV_MIN(PANEL_PHOTO_MAX_ZOOM, (native + fit - 1) / fit);
+    for (unsigned level = levels; level; --level) {
+        const unsigned edge = LV_MAX(fit, LV_MIN(native, fit * level));
+        ctx->scaled_w = fit_width ? edge : LV_MAX(1U, (uint64_t)edge * w / h);
+        ctx->scaled_h = fit_width ? LV_MAX(1U, (uint64_t)edge * h / w) : edge;
+        ctx->photo->pixels = heap_caps_malloc(ctx->scaled_w * ctx->scaled_h * sizeof(uint16_t),
+                                              MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (ctx->photo->pixels) break;
+    }
+    if (!ctx->photo->pixels) return ESP_ERR_NO_MEM;
+
     ctx->src_w = w;
     ctx->src_h = h;
-    if ((uint64_t)w * limit_h >= (uint64_t)h * limit_w) {
-        ctx->scaled_w = limit_w;
-        ctx->scaled_h = (uint64_t)limit_w * h / w;
-    } else {
-        ctx->scaled_w = (uint64_t)limit_h * w / h;
-        ctx->scaled_h = limit_h;
-    }
-    if (!ctx->scaled_w) ctx->scaled_w = 1;
-    if (!ctx->scaled_h) ctx->scaled_h = 1;
+    ctx->photo->original_width = transpose ? h : w;
+    ctx->photo->original_height = transpose ? w : h;
     ctx->photo->width = transpose ? ctx->scaled_h : ctx->scaled_w;
     ctx->photo->height = transpose ? ctx->scaled_w : ctx->scaled_h;
     /* EXIF IFD0 orientations describe which displayed edge meets stored row/column zero. */
@@ -63,9 +74,7 @@ static esp_err_t allocate_photo(decode_t *ctx, unsigned w, unsigned h, unsigned 
         ctx->origin += (ctx->scaled_h - 1) * ctx->step_y;
         ctx->step_y = -ctx->step_y;
     }
-    ctx->photo->pixels = heap_caps_malloc(ctx->scaled_w * ctx->scaled_h * sizeof(uint16_t),
-                                          MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    return ctx->photo->pixels ? ESP_OK : ESP_ERR_NO_MEM;
+    return ESP_OK;
 }
 
 static void put_pixel(decode_t *ctx, unsigned x, unsigned y, unsigned r, unsigned g, unsigned b)
@@ -183,7 +192,8 @@ static esp_err_t decode_jpeg(decode_t *ctx)
     if (!work) return ESP_ERR_NO_MEM;
     esp_err_t err = ESP_ERR_NOT_SUPPORTED;
     if (jd_prepare(&decoder, read_jpeg, work, 4096, ctx) == JDR_OK) {
-        err = allocate_photo(ctx, decoder.width, decoder.height, MAX_JPEG_PIXELS);
+        err = supported_size(decoder.width, decoder.height, MAX_JPEG_PIXELS)
+                  ? allocate_photo(ctx, decoder.width, decoder.height) : ESP_ERR_INVALID_SIZE;
         if (err == ESP_OK && jd_decomp(&decoder, paint_jpeg_block, 0) != JDR_OK) {
             err = ESP_ERR_INVALID_RESPONSE;
         }
@@ -215,17 +225,17 @@ static esp_err_t decode_png(decode_t *ctx)
         !atomic_load(ctx->cancel) && !lodepng_inspect(&w, &h, &state, input, length)) {
         /* The port uses a 32-bit-per-pixel intermediate and a 16-bit stride. */
         if (state.info_png.color.bitdepth > 8) err = ESP_ERR_NOT_SUPPORTED;
-        else if (w > 8192 || h > 8192) err = ESP_ERR_INVALID_SIZE;
-        else err = allocate_photo(ctx, w, h, MAX_PNG_PIXELS);
-        if (err == ESP_OK) {
+        else if (w > 8192 || h > 8192 || !supported_size(w, h, MAX_PNG_PIXELS)) err = ESP_ERR_INVALID_SIZE;
+        else {
             unsigned char *decoded = NULL;
             unsigned result = lodepng_decode(&decoded, &w, &h, &state, input, length);
             rgba = (lv_draw_buf_t *)decoded;
-            if (result != 0) err = result == 83 ? ESP_ERR_NO_MEM : ESP_ERR_INVALID_RESPONSE;
+            err = result == 0 ? ESP_OK : result == 83 ? ESP_ERR_NO_MEM : ESP_ERR_INVALID_RESPONSE;
         }
     }
     free(input);
     lodepng_state_cleanup(&state);
+    if (err == ESP_OK) err = allocate_photo(ctx, w, h);
     if (err == ESP_OK) {
         for (unsigned y = 0; y < ctx->scaled_h && !atomic_load(ctx->cancel); ++y) {
             const uint8_t *row = rgba->data + (size_t)(y * h / ctx->scaled_h) * rgba->header.stride;

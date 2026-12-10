@@ -17,6 +17,7 @@
 #include "freertos/semphr.h"
 
 #define BPP 3
+#define HUD_BPP 4
 #define FRAME_BYTES (PANEL_WIDTH * PANEL_HEIGHT * BPP)
 #define NUM_BUFFERS 3
 #define SOURCE_ROW_STEP 2
@@ -27,6 +28,7 @@ enum {
     ROTATED_SCALE_16 = 19,
     STAGE_ALIGNMENT = 128,
     STAGE_BYTES = (STAGE_W * STAGE_H * 2 + STAGE_ALIGNMENT - 1) & ~(STAGE_ALIGNMENT - 1),
+    MIN_CLEAR_ROWS = 16, /* One PPA call is cheaper than splitting tiny gaps between glyphs. */
 };
 
 _Static_assert(PANEL_CAPTURE_H % SOURCE_ROW_STEP == 0, "Whole source row groups required");
@@ -40,12 +42,6 @@ _Static_assert(STAGE_H * ROTATED_SCALE_16 / 16 == PANEL_WIDTH &&
 _Static_assert(PANEL_HINT_X >= PANEL_VIDEO_X && PANEL_HINT_Y >= PANEL_VIDEO_Y &&
                PANEL_HINT_X + PANEL_HINT_W <= PANEL_VIDEO_X + PANEL_VIDEO_W &&
                PANEL_HINT_Y + PANEL_HINT_H <= PANEL_VIDEO_Y + PANEL_VIDEO_H, "Button must fit the viewfinder");
-_Static_assert(PANEL_BACK_X >= 0 && PANEL_BACK_Y >= 0 &&
-               PANEL_BACK_X + PANEL_BACK_SIZE < PANEL_CAPTURE_INFO_X &&
-               PANEL_CAPTURE_INFO_X + PANEL_CAPTURE_INFO_W <= PANEL_WIDTH &&
-               PANEL_MODES_X >= 0 && PANEL_MODES_X + PANEL_MODES_W <= PANEL_WIDTH &&
-               PANEL_MODES_Y + PANEL_MODES_H < PANEL_SHUTTER_Y &&
-               PANEL_SHUTTER_Y + PANEL_SHUTTER_SIZE <= PANEL_HEIGHT, "Capture controls must fit the LCD");
 
 typedef struct {
     int x1, y1, x2, y2; /* Ending coordinates are exclusive. */
@@ -62,10 +58,16 @@ typedef struct {
 static const char *TAG = "panel_scanout";
 static const rect_t s_full_area = {0, 0, PANEL_WIDTH, PANEL_HEIGHT};
 static const rect_t s_clean = {PANEL_WIDTH, PANEL_HEIGHT, 0, 0};
-static EXT_RAM_BSS_ATTR uint8_t s_canvas[FRAME_BYTES] __attribute__((aligned(64)));
+/* LVGL repaints the entire screen on each page switch. Opaque BGR pages and
+   the fullscreen BGRA layer can reuse this storage without retaining both. */
+static EXT_RAM_BSS_ATTR uint8_t s_canvas[PANEL_WIDTH * PANEL_HEIGHT * HUD_BPP]
+    __attribute__((aligned(STAGE_ALIGNMENT)));
+static uint16_t s_first_ink[PANEL_HEIGHT]; /* Leftmost nonzero alpha, UINT16_MAX for a clear row. */
+static bool s_canvas_is_hud;
+static const uint8_t *s_hint_bgra;
 static EXT_RAM_BSS_ATTR uint8_t s_stage[STAGE_BYTES] __attribute__((aligned(STAGE_ALIGNMENT)));
 static wt_bsp_dsi_t s_dsi;
-static ppa_client_handle_t s_srm;
+static ppa_client_handle_t s_srm, s_blend;
 static scan_buffer_t s_buffers[NUM_BUFFERS];
 static unsigned s_front;
 static uint32_t s_completed;
@@ -85,24 +87,32 @@ static bool IRAM_ATTR on_frame_complete(esp_lcd_panel_handle_t panel,
     return woken == pdTRUE;
 }
 
-esp_err_t panel_scanout_start(wt_bsp_dsi_t dsi)
+esp_err_t panel_scanout_start(wt_bsp_dsi_t dsi, const uint8_t *hint_bgra)
 {
     ESP_RETURN_ON_FALSE(!s_dsi, ESP_ERR_INVALID_STATE, TAG, "Already initialized");
+    ESP_RETURN_ON_FALSE(hint_bgra, ESP_ERR_INVALID_ARG, TAG, "Missing preview hint");
     esp_lcd_panel_handle_t panel = wt_bsp_dsi_get_panel(dsi);
     void *buffers[NUM_BUFFERS];
     ESP_RETURN_ON_ERROR(esp_lcd_dpi_panel_get_frame_buffer(panel, NUM_BUFFERS,
                                                            &buffers[0], &buffers[1], &buffers[2]),
                         TAG, "Get DPI frame buffers");
-    const ppa_client_config_t client = {
+    ppa_client_config_t client = {
         .oper_type = PPA_OPERATION_SRM,
         .data_burst_length = PPA_DATA_BURST_LENGTH_128,
     };
     ESP_RETURN_ON_ERROR(ppa_register_client(&client, &s_srm), TAG, "Register preview accelerator");
+    client.oper_type = PPA_OPERATION_BLEND;
+    esp_err_t err = ppa_register_client(&client, &s_blend);
+    if (err != ESP_OK) {
+        ppa_unregister_client(s_srm);
+        return err;
+    }
     s_event = xSemaphoreCreateBinaryStatic(&s_event_storage);
     const esp_lcd_dpi_panel_event_callbacks_t callbacks = {.on_frame_buf_complete = on_frame_complete};
-    esp_err_t err = esp_lcd_dpi_panel_register_event_callbacks(panel, &callbacks, NULL);
+    err = esp_lcd_dpi_panel_register_event_callbacks(panel, &callbacks, NULL);
     if (err != ESP_OK) {
         vSemaphoreDelete(s_event);
+        ppa_unregister_client(s_blend);
         ppa_unregister_client(s_srm);
         return err;
     }
@@ -110,17 +120,41 @@ esp_err_t panel_scanout_start(wt_bsp_dsi_t dsi)
         s_buffers[i].pixels = buffers[i];
         s_buffers[i].dirty = s_full_area;
     }
+    s_hint_bgra = hint_bgra;
     s_dsi = dsi;
     return ESP_OK;
 }
 
-void panel_scanout_patch(int x, int y, int w, int h, const uint8_t *bgr)
+static void update_hud_row(int y, int x, int end, const uint8_t *row)
 {
-    if (!bgr || x < 0 || y < 0 || w <= 0 || h <= 0 || w > PANEL_WIDTH - x || h > PANEL_HEIGHT - y) {
+    int first = s_first_ink[y];
+    if (first < x) return;
+
+    /* If the patch overwrote the first visible pixel, also search its right
+       neighbor. Otherwise only the newly written pixels can change the answer. */
+    int limit = first < end ? PANEL_WIDTH : end;
+    for (int col = x; col < limit; ++col) {
+        if (row[col * HUD_BPP + 3]) {
+            s_first_ink[y] = col;
+            return;
+        }
+    }
+    if (first < end) s_first_ink[y] = UINT16_MAX;
+}
+
+void panel_scanout_patch(int x, int y, int w, int h, const uint8_t *pixels, size_t stride, bool camera_hud)
+{
+    const unsigned bpp = camera_hud ? HUD_BPP : BPP;
+    if (!pixels || x < 0 || y < 0 || w <= 0 || h <= 0 || w > PANEL_WIDTH - x || h > PANEL_HEIGHT - y ||
+        stride < (size_t)w * bpp) {
         return;
     }
+    if (camera_hud && !s_canvas_is_hud) memset(s_first_ink, 0xff, sizeof(s_first_ink));
+    s_canvas_is_hud = camera_hud;
     for (int row = 0; row < h; ++row) {
-        memcpy(s_canvas + ((y + row) * PANEL_WIDTH + x) * BPP, bgr + row * w * BPP, w * BPP);
+        uint8_t *dst = s_canvas + (y + row) * PANEL_WIDTH * bpp;
+        memcpy(dst + x * bpp, pixels + row * stride, w * bpp);
+        if (camera_hud) update_hud_row(y + row, x, x + w, dst);
     }
     for (unsigned i = 0; i < NUM_BUFFERS; ++i) {
         rect_t *r = &s_buffers[i].dirty;
@@ -152,25 +186,26 @@ static esp_err_t scale_camera_crop(const void *src, ppa_out_pic_blk_config_t out
     return ppa_do_scale_rotate_mirror(s_srm, &op);
 }
 
-/* Composite only the opaque LVGL controls after the blocking PPA operation, keeping
-   the surrounding pixels and rounded corners live. LCD submission writes them back. */
-static void overlay_controls(uint8_t *dst, int x, int y, int w, int h, int radius)
+/* Blend in place over the camera frame that PPA just produced. The dashboard
+   strip is already flattened against its placeholder and cannot supply alpha. */
+static esp_err_t blend_layer(uint8_t *dst, int x, int y, ppa_in_pic_blk_config_t fg)
 {
-    for (int row = 0; row < h; ++row) {
-        int edge = MIN(row, h - 1 - row);
-        int inset = 0;
-        if (edge < radius) {
-            const int diameter = radius * 2;
-            const int dy = diameter - 1 - 2 * edge;
-            int dx = diameter - 1;
-            while (dx * dx + dy * dy > diameter * diameter) {
-                ++inset;
-                dx -= 2;
-            }
-        }
-        size_t start = ((y + row) * PANEL_WIDTH + x + inset) * BPP;
-        memcpy(dst + start, s_canvas + start, (w - 2 * inset) * BPP);
-    }
+    const ppa_blend_oper_config_t op = {
+        .in_bg = {
+            .buffer = dst, .pic_w = PANEL_WIDTH, .pic_h = PANEL_HEIGHT,
+            .block_offset_x = x, .block_offset_y = y, .block_w = fg.block_w, .block_h = fg.block_h,
+            .blend_cm = PPA_BLEND_COLOR_MODE_RGB888,
+        },
+        .in_fg = fg,
+        .out = {
+            .buffer = dst, .buffer_size = FRAME_BYTES, .pic_w = PANEL_WIDTH, .pic_h = PANEL_HEIGHT,
+            .block_offset_x = x, .block_offset_y = y, .blend_cm = PPA_BLEND_COLOR_MODE_RGB888,
+        },
+        .bg_alpha_update_mode = PPA_ALPHA_FIX_VALUE, .bg_alpha_fix_val = 255,
+        .fg_alpha_update_mode = PPA_ALPHA_NO_CHANGE,
+        .mode = PPA_TRANS_MODE_BLOCKING,
+    };
+    return ppa_do_blend(s_blend, &op);
 }
 
 static esp_err_t draw_window(const void *src, uint8_t *dst)
@@ -180,8 +215,11 @@ static esp_err_t draw_window(const void *src, uint8_t *dst)
         .block_offset_x = PANEL_VIDEO_X, .block_offset_y = PANEL_VIDEO_Y, .srm_cm = PPA_SRM_COLOR_MODE_RGB888,
     };
     ESP_RETURN_ON_ERROR(scale_camera_crop(src, out, PANEL_PREVIEW_SCALE_16), TAG, "Scale viewfinder");
-    overlay_controls(dst, PANEL_HINT_X, PANEL_HINT_Y, PANEL_HINT_W, PANEL_HINT_H, PANEL_HINT_RADIUS);
-    return ESP_OK;
+    const ppa_in_pic_blk_config_t hint = {
+        .buffer = s_hint_bgra, .pic_w = PANEL_HINT_W, .pic_h = PANEL_HINT_H,
+        .block_w = PANEL_HINT_W, .block_h = PANEL_HINT_H, .blend_cm = PPA_BLEND_COLOR_MODE_ARGB8888,
+    };
+    return blend_layer(dst, PANEL_HINT_X, PANEL_HINT_Y, hint);
 }
 
 static esp_err_t draw_fullscreen(const void *src, uint8_t *dst)
@@ -212,12 +250,31 @@ static esp_err_t draw_fullscreen(const void *src, uint8_t *dst)
         rotate.out.block_offset_y = half * (PANEL_HEIGHT / 2);
         ESP_RETURN_ON_ERROR(ppa_do_scale_rotate_mirror(s_srm, &rotate), TAG, "Rotate fullscreen half");
     }
-    overlay_controls(dst, PANEL_BACK_X, PANEL_BACK_Y, PANEL_BACK_SIZE, PANEL_BACK_SIZE, PANEL_BACK_SIZE / 2);
-    overlay_controls(dst, PANEL_CAPTURE_INFO_X, PANEL_CAPTURE_INFO_Y,
-                     PANEL_CAPTURE_INFO_W, PANEL_CAPTURE_INFO_H, PANEL_CAPTURE_INFO_H / 2);
-    overlay_controls(dst, PANEL_MODES_X, PANEL_MODES_Y, PANEL_MODES_W, PANEL_MODES_H, PANEL_MODES_H / 2);
-    overlay_controls(dst, PANEL_SHUTTER_X, PANEL_SHUTTER_Y, PANEL_SHUTTER_SIZE, PANEL_SHUTTER_SIZE, PANEL_SHUTTER_SIZE / 2);
     return ESP_OK;
+}
+
+static esp_err_t blend_hud_rows(uint8_t *dst, int y, int height)
+{
+    const ppa_in_pic_blk_config_t hud = {
+        .buffer = s_canvas, .pic_w = PANEL_WIDTH, .pic_h = PANEL_HEIGHT,
+        .block_offset_y = y, .block_w = PANEL_WIDTH, .block_h = height, .blend_cm = PPA_BLEND_COLOR_MODE_ARGB8888,
+    };
+    return blend_layer(dst, 0, y, hud);
+}
+
+static esp_err_t blend_camera_hud(uint8_t *dst)
+{
+    int start = -1, last = -1;
+    for (int y = 0; y < PANEL_HEIGHT; ++y) {
+        if (s_first_ink[y] == UINT16_MAX) continue;
+        if (start >= 0 && y - last > MIN_CLEAR_ROWS) {
+            ESP_RETURN_ON_ERROR(blend_hud_rows(dst, start, last - start + 1), TAG, "Blend HUD band");
+            start = -1;
+        }
+        if (start < 0) start = y;
+        last = y;
+    }
+    return start < 0 ? ESP_OK : blend_hud_rows(dst, start, last - start + 1);
 }
 
 static esp_err_t restore_ui(scan_buffer_t *buffer, panel_scanout_view_t view)
@@ -279,7 +336,7 @@ esp_err_t panel_scanout_present(const void *rgb565, panel_scanout_view_t view)
     }
     scan_buffer_t *front = &s_buffers[s_front];
     if (front->view == view && (view == PANEL_SCANOUT_BLACK ||
-        (view == PANEL_SCANOUT_UI && front->dirty.x1 >= front->dirty.x2))) {
+        (!video && front->dirty.x1 >= front->dirty.x2))) {
         return ESP_OK;
     }
 
@@ -287,9 +344,7 @@ esp_err_t panel_scanout_present(const void *rgb565, panel_scanout_view_t view)
        third is free for composition while those two finish. DPI starts on buffer 0. */
     unsigned next = (s_front + 1) % NUM_BUFFERS;
     scan_buffer_t *buffer = &s_buffers[next];
-    if (view == PANEL_SCANOUT_BLACK) {
-        /* Blank the controls and viewfinder together. The LCD keeps scanning
-           this buffer while CSI supplies the full-resolution photo to the encoder. */
+    if (view == PANEL_SCANOUT_BLACK || view == PANEL_SCANOUT_NO_SIGNAL) {
         memset(buffer->pixels, 0, FRAME_BYTES);
     } else if (view != PANEL_SCANOUT_FULL) {
         ESP_RETURN_ON_ERROR(restore_ui(buffer, view), TAG, "Restore UI");
@@ -299,6 +354,9 @@ esp_err_t panel_scanout_present(const void *rgb565, panel_scanout_view_t view)
         ESP_RETURN_ON_ERROR(draw_fullscreen(rgb565, buffer->pixels), TAG, "Compose fullscreen video");
     } else if (view == PANEL_SCANOUT_WINDOW) {
         ESP_RETURN_ON_ERROR(draw_window(rgb565, buffer->pixels), TAG, "Compose viewfinder");
+    }
+    if (view == PANEL_SCANOUT_FULL || view == PANEL_SCANOUT_NO_SIGNAL) {
+        ESP_RETURN_ON_ERROR(blend_camera_hud(buffer->pixels), TAG, "Blend camera controls");
     }
     /* IDF picks the next scan address at DMA EOF, before delivering the callback.
        Preserve every submission until at least one following EOF has selected it. */

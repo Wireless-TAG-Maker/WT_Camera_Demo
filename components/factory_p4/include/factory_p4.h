@@ -15,10 +15,22 @@ typedef enum {
     FACTORY_WIFI_FAILED,
 } factory_wifi_state_t;
 
-/** @brief Snapshot owned by the caller. AP fields are populated while provisioning. */
+typedef enum {
+    FACTORY_WIFI_DETAIL_STARTING,
+    FACTORY_WIFI_DETAIL_CONNECTING,
+    FACTORY_WIFI_DETAIL_CONNECTED,
+    FACTORY_WIFI_DETAIL_RECONNECTING,
+    FACTORY_WIFI_DETAIL_DISCONNECTED,
+    FACTORY_WIFI_DETAIL_SETUP_REQUIRED,
+    FACTORY_WIFI_DETAIL_NO_C61,
+    FACTORY_WIFI_DETAIL_NO_TASK,
+} factory_wifi_detail_t;
+
+/** AP fields are populated while provisioning. ap_ssid also identifies the
+ *  setup network offered after station reconnection attempts are exhausted. */
 typedef struct {
     factory_wifi_state_t state;
-    char detail[92];
+    factory_wifi_detail_t detail;
     char utc[24];
     char ap_ssid[33];
     char ap_password[13];

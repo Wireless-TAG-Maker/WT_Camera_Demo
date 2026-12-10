@@ -44,7 +44,7 @@ static EventGroupHandle_t s_ap_events;
 #define AP_NETIF_UP BIT0
 static char s_ap_name[24];
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
-static factory_wifi_status_t s_status = {.state = FACTORY_WIFI_OFFLINE, .detail = "Wi-Fi: starting"};
+static factory_wifi_status_t s_status = {.state = FACTORY_WIFI_OFFLINE, .detail = FACTORY_WIFI_DETAIL_STARTING};
 static void publish_status(const factory_wifi_status_t *status)
 {
     portENTER_CRITICAL(&s_lock);
@@ -52,10 +52,12 @@ static void publish_status(const factory_wifi_status_t *status)
     portEXIT_CRITICAL(&s_lock);
 }
 
-static void publish(factory_wifi_state_t state, const char *detail)
+static void publish(factory_wifi_state_t state, factory_wifi_detail_t detail)
 {
-    factory_wifi_status_t update = {.state = state};
-    strlcpy(update.detail, detail, sizeof(update.detail));
+    factory_wifi_status_t update = {.state = state, .detail = detail};
+    if (detail == FACTORY_WIFI_DETAIL_DISCONNECTED) {
+        strlcpy(update.ap_ssid, s_ap_name, sizeof(update.ap_ssid));
+    }
     publish_status(&update);
 }
 
@@ -160,7 +162,7 @@ static esp_err_t connect_station(const portal_credentials_t *cred)
     cfg.sta.threshold.authmode = cred->password[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
     ESP_RETURN_ON_ERROR(esp_wifi_set_mode(WIFI_MODE_STA), TAG, "Enable station");
     ESP_RETURN_ON_ERROR(esp_wifi_set_config(WIFI_IF_STA, &cfg), TAG, "Configure station");
-    publish(FACTORY_WIFI_CONNECTING, "Wi-Fi: connecting");
+    publish(FACTORY_WIFI_CONNECTING, FACTORY_WIFI_DETAIL_CONNECTING);
     return esp_wifi_connect();
 }
 
@@ -226,7 +228,7 @@ static void radio_task(void *unused)
     unsigned retries = 0;
     esp_err_t err = init_radio();
     if (err != ESP_OK) {
-        publish(FACTORY_WIFI_FAILED, "Wi-Fi: C61 unavailable");
+        publish(FACTORY_WIFI_FAILED, FACTORY_WIFI_DETAIL_NO_C61);
         vTaskSuspend(NULL);
         return;
     }
@@ -249,7 +251,7 @@ static void radio_task(void *unused)
             retries = 0;
             err = connect_station(&credentials);
         } else if (!s_http && (events & GOT_ADDRESS)) {
-            publish(FACTORY_WIFI_CONNECTED, "Wi-Fi: connected");
+            publish(FACTORY_WIFI_CONNECTED, FACTORY_WIFI_DETAIL_CONNECTED);
             if (unsaved) {
                 ESP_ERROR_CHECK_WITHOUT_ABORT(save_credentials(&credentials));
                 unsaved = false;
@@ -258,16 +260,14 @@ static void radio_task(void *unused)
             retries = 0;
         } else if (!s_http && credentials.ssid[0] && (events & LINK_LOST)) {
             if (++retries <= 3) {
-                publish(FACTORY_WIFI_CONNECTING, "Wi-Fi: reconnecting");
+                publish(FACTORY_WIFI_CONNECTING, FACTORY_WIFI_DETAIL_RECONNECTING);
                 err = esp_wifi_connect();
             } else {
-                char hint[80];
-                snprintf(hint, sizeof(hint), "Wi-Fi: disconnected\nHold BOOT for %s", s_ap_name);
-                publish(FACTORY_WIFI_FAILED, hint);
+                publish(FACTORY_WIFI_FAILED, FACTORY_WIFI_DETAIL_DISCONNECTED);
             }
         }
         if (err != ESP_OK) {
-            publish(FACTORY_WIFI_FAILED, "Wi-Fi: failed. Hold BOOT for setup.");
+            publish(FACTORY_WIFI_FAILED, FACTORY_WIFI_DETAIL_SETUP_REQUIRED);
             ESP_LOGW(TAG, "Radio: %s", esp_err_to_name(err));
             err = ESP_OK;
         }
@@ -284,7 +284,7 @@ static void start(void)
     if (s_worker) {
         xTaskNotifyGive(s_worker);
     } else {
-        publish(FACTORY_WIFI_FAILED, "Wi-Fi: task unavailable");
+        publish(FACTORY_WIFI_FAILED, FACTORY_WIFI_DETAIL_NO_TASK);
     }
 }
 

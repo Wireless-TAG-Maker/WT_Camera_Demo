@@ -16,6 +16,8 @@
 #include "freertos/task.h"
 #include "linux/videodev2.h"
 #include "panel_ui.h"
+#include "panel_language.h"
+#include "panel_splash.h"
 #include "panel_mixer.h"
 #include "wt_bsp.h"
 #include "wt_bsp_csi.h"
@@ -200,6 +202,9 @@ void factory_p4_run(const factory_radio_t *radio)
     wt_bsp_dsi_t dsi = wt_bsp_get_handle(WT_BSP_DEVICE_DSI);
     wt_bsp_csi_t csi = wt_bsp_get_handle(WT_BSP_DEVICE_CSI);
     wt_bsp_button_t button = wt_bsp_get_handle(WT_BSP_DEVICE_BUTTON);
+    panel_language_load();
+    const esp_err_t panel_err = factory_panel_open(dsi);
+    const int64_t splash_started = panel_err == ESP_OK ? panel_splash_begin(dsi) : 0;
     factory_disk_t disk;
     bool disk_ok = factory_disk_mount(&disk) == ESP_OK;
     if (disk_ok) {
@@ -208,7 +213,6 @@ void factory_p4_run(const factory_radio_t *radio)
         factory_format_gb(available, sizeof(available), disk.free_bytes);
         ESP_LOGI(TAG, "SD mounted: %s total, %s free", total, available);
     }
-    const esp_err_t panel_err = factory_panel_open(dsi);
     esp_err_t touch_err = wt_bsp_touch_open(touch, bus);
     if (panel_err == ESP_OK && (touch_err == ESP_ERR_NOT_FOUND || touch_err == ESP_ERR_TIMEOUT)) {
         /* The touch controller can briefly NACK after the display module resets. */
@@ -216,9 +220,14 @@ void factory_p4_run(const factory_radio_t *radio)
         vTaskDelay(pdMS_TO_TICKS(100));
         touch_err = wt_bsp_touch_open(touch, bus);
     }
+    if (splash_started) {
+        panel_splash_finish(dsi, splash_started);
+    }
     const bool panel = panel_err == ESP_OK && panel_ui_start(dsi, touch_err == ESP_OK ? touch : NULL,
                                                              disk_ok ? &disk : NULL, board, radio != NULL) == ESP_OK;
-    if (!panel) {
+    if (panel) {
+        panel_ui_poll();
+    } else {
         ESP_LOGW(TAG, "Display unavailable (DSI: %s, touch: %s)", esp_err_to_name(panel_err),
                  esp_err_to_name(touch_err));
         ESP_ERROR_CHECK_WITHOUT_ABORT(wt_bsp_dsi_close(dsi));

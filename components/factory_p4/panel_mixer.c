@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include "esp_check.h"
 #include "factory_io.h"
+#include "panel_language.h"
 #include "panel_widgets.h"
 
 enum {
@@ -19,7 +20,7 @@ enum {
 
 static lv_obj_t *s_sliders[3];
 static lv_obj_t *s_levels[3];
-static lv_obj_t *s_swatch;
+static lv_obj_t *s_title, *s_swatch;
 static lv_obj_t *s_hex;
 static wt_bsp_rgb_color_t s_color;
 
@@ -85,6 +86,11 @@ static void change_color(lv_event_t *event)
     panel_mixer_show_color(err == ESP_OK ? requested : s_color);
 }
 
+void panel_mixer_refresh_language(void)
+{
+    panel_set_text(s_title, panel_text("RGB 调色", "RGB mixer"));
+}
+
 void panel_mixer_create(lv_obj_t *root)
 {
     static const char *const names[] = {"R", "G", "B"};
@@ -102,8 +108,7 @@ void panel_mixer_create(lv_obj_t *root)
     lv_obj_set_style_radius(card, 9, 0);
     lv_obj_add_event_cb(card, draw_ticks, LV_EVENT_DRAW_MAIN_END, NULL);
 
-    lv_obj_t *title = mixer_label(card, "RGB mixer", 16, 10, PAPER);
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
+    s_title = panel_label(card, "", 16, 10, &lv_font_montserrat_20, PAPER);
     s_hex = mixer_label(card, "#000000", 334, 13, MUTED);
     lv_obj_set_width(s_hex, 98);
     lv_obj_set_style_text_align(s_hex, LV_TEXT_ALIGN_RIGHT, 0);

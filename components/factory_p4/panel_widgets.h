@@ -17,6 +17,9 @@
 #define ACCENT 0x7FAACE
 #define ALERT 0xFF9276
 
+/** Match dashboard Chinese glyphs to the size and baseline of the existing LVGL font. */
+const lv_font_t *panel_font(const lv_font_t *base);
+
 static inline lv_obj_t *panel_box(lv_obj_t *parent, int x, int y, int w, int h, uint32_t color, int radius)
 {
     lv_obj_t *obj = lv_obj_create(parent);
@@ -35,7 +38,7 @@ static inline lv_obj_t *panel_label(lv_obj_t *parent, const char *text, int x, i
 {
     lv_obj_t *obj = lv_label_create(parent);
     lv_obj_set_pos(obj, x, y);
-    lv_obj_set_style_text_font(obj, font, 0);
+    lv_obj_set_style_text_font(obj, panel_font(font), 0);
     lv_obj_set_style_text_color(obj, lv_color_hex(color), 0);
     lv_label_set_text(obj, text);
     return obj;
