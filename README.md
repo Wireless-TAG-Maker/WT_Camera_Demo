@@ -86,7 +86,9 @@ WT9932P4C61-TINY 在 ISP 输出 RGB565 前完成裁剪，WT9932P4-TINY 由 PPA �
 
 首页 FPS 统计屏幕实际显示的新相机帧。串口的 `Preview dashboard` 和 `Preview fullscreen` 分别记录首页和全屏的显示 FPS、主循环的 CSI 取帧率和 DPI 扫描频率。比较两个视图时，分别停留至少 15 秒，使用连续的 5 秒统计窗口。USB 视频配置下，首页统计采集帧率。
 
-WT9932P4C61-TINY 高速档沿用 Geekheart 的 SC2336 720p60 时序，初始曝光限制为 744 行，随后使用自动曝光，屏幕像素时钟为 32 MHz。该档位取传感器中央区域，照片和录像的视野也会变窄。需要更宽的视野时，可在 `menuconfig → Component config → P4 factory` 关闭 `Use the SC2336 720p60 window for local preview`。从旧版本升级且沿用已有 `sdkconfig` 的工程，需要在同一菜单手动打开此选项，重新编译烧录即可使用高速档。
+在 WT9932P4C61-TINY 的全屏相机中，点右上角齿轮，在 **取景档位（Preview mode）** 选择 **高速** 或 **宽视野**。高速档适合跟拍运动，宽视野档可纳入更多场景。选择后相机会短暂停顿，随后回到当前拍摄模式。首页、拍照、录像和延时摄影共用这项选择，重启后保留。倒计时、拍摄或保存期间，请等相机回到待机再换档。WT9932P4-TINY 的本地取景固定为宽视野档。
+
+P4C61 出厂默认高速档，沿用 Geekheart 的 SC2336 720p60 时序，初始曝光限制为 744 行，随后使用自动曝光。构建时的 `menuconfig → Component config → P4 factory → Use 720p60 as the initial viewfinder profile` 只决定设备尚未保存选择时的初始档位。
 
 **RGB 调色（RGB mixer）** 的三个滑块分别控制 0 至 255 的通道亮度，色块、十六进制颜色和通道数值随成功写入的灯色同步。**存储卡（Storage）** 以十进制 GB 显示 SD 卡总容量和可用容量，保留一位小数（1 GB = 1,000,000,000 字节）。进度条显示已用比例。SD 挂载失败时保留卡上数据。启动时分别探测 DSI 屏、触摸、相机和 SD 卡。为避免空屏座阻塞其余检测，ST7102 的 DSI 读 ID 在 200 ms 后超时。
 
@@ -121,7 +123,7 @@ WT9932P4C61-TINY 高速档沿用 Geekheart 的 SC2336 720p60 时序，初始曝�
 - 也可以随时点屏幕左右两侧中线的箭头切换同目录照片，每张照片打开时都会恢复整图。轻点照片可隐藏或显示控件，左上返回键回到当前照片所在的列表页。图库支持基线 JPEG（最多 16 兆像素）和最高 8 位的 PNG（最多 2 兆像素、4 MiB）。
 - 拍摄文件存放在 `/sdcard/DCIM/`，文件名形如 `IMG00001.JPG`、`VID00002.AVI`。AVI 可复制到电脑播放。
 
-相机代码在 `components/factory_p4/`。界面布局及双语文案在 `panel_camera_view.c`，导航和倒计时在 `panel_shutter.c`，可选参数和 NVS 存取在 `panel_camera_prefs.c`。采集排程与后台编码在 `panel_capture.c`，SD 文件命名、分段和封装在 `panel_capture_file.c`。全屏时 `panel_scanout.c` 用 PPA 将 LVGL 的透明控件与旋转后的实时图像合成到 LCD 缓冲。
+相机代码在 `components/factory_p4/`。界面布局及双语文案在 `panel_camera_view.c`，导航和倒计时在 `panel_shutter.c`，各拍摄模式的参数和 NVS 存取在 `panel_camera_prefs.c`。P4C61 的全局取景档位由 `panel_preview_mode.c` 读写，`factory_p4.c` 负责切换传感器和 ISP，确认收到新档位的首帧后再保存。采集排程与后台编码在 `panel_capture.c`，SD 文件命名、分段和封装在 `panel_capture_file.c`。全屏时 `panel_scanout.c` 用 PPA 将 LVGL 的透明控件与旋转后的实时图像合成到 LCD 缓冲。
 
 开机后才插卡时，点首页存储卡上的 **重试（Retry）** 重新识别。两款 P4 通过 4 线 SDMMC 与卡协商，支持 High Speed 的卡最高使用 40 MHz。启动串口会输出实际总线频率和卡容量。
 

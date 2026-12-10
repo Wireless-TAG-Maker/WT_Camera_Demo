@@ -17,6 +17,7 @@
 #include "linux/videodev2.h"
 #include "panel_ui.h"
 #include "panel_language.h"
+#include "panel_preview_mode.h"
 #include "panel_splash.h"
 #include "panel_mixer.h"
 #include "wt_bsp.h"
@@ -30,7 +31,6 @@ _Static_assert(PANEL_CAPTURE_W == FACTORY_VIDEO_WIDTH && PANEL_CAPTURE_H == FACT
 #include "panel_capture.h"
 #endif
 
-#define PIXELS (PANEL_CAPTURE_W * PANEL_CAPTURE_H)
 #define CAMERA_TIMEOUT_US 1500000
 static const char *TAG = "p4_factory";
 #if CONFIG_WT_FACTORY_P4_UVC
@@ -39,7 +39,7 @@ static const char *TAG = "p4_factory";
 /* Keep a buffer queued for CSI while the PPA is reading the dequeued frame. */
 #define CAPTURE_BUFFERS 3
 #endif
-static EXT_RAM_BSS_ATTR uint8_t s_capture[CAPTURE_BUFFERS][PIXELS * 2] __attribute__((aligned(128)));
+static EXT_RAM_BSS_ATTR uint8_t s_capture[CAPTURE_BUFFERS][PANEL_MAX_CAPTURE_BYTES] __attribute__((aligned(128)));
 /* ESP Video accepts the current USERPTR address each time the slot is requeued. */
 static wt_bsp_csi_buffer_t s_capture_slots[] = {
     {.data = s_capture[0], .size = sizeof(s_capture[0])},
@@ -49,13 +49,19 @@ static wt_bsp_csi_buffer_t s_capture_slots[] = {
 #endif
 };
 
+/* CSI and LVGL run on the same task. The settings callback runs between two
+   acquisitions, after every dequeued USERPTR has been returned to the driver. */
+static struct {
+    wt_bsp_csi_t csi;
+    i2c_master_bus_handle_t bus;
+    bool streaming;
+    bool reset_rate;
+} s_camera;
+
 static bool is_capture_mode(const esp_cam_sensor_format_t *format)
 {
-#if CONFIG_WT_FACTORY_P4_PREVIEW_720P60
-    const esp_cam_sensor_output_format_t raw = ESP_CAM_SENSOR_PIXFORMAT_RAW10;
-#else
-    const esp_cam_sensor_output_format_t raw = ESP_CAM_SENSOR_PIXFORMAT_RAW8;
-#endif
+    const esp_cam_sensor_output_format_t raw = panel_preview_high_speed() ?
+                                                ESP_CAM_SENSOR_PIXFORMAT_RAW10 : ESP_CAM_SENSOR_PIXFORMAT_RAW8;
     return format->width == P4_CAMERA_WIDTH && format->height == P4_CAMERA_HEIGHT &&
            format->format == raw && format->fps == P4_CAMERA_FPS;
 }
@@ -158,14 +164,14 @@ static wt_bsp_rgb_color_t radio_color(factory_wifi_state_t state)
     }
 }
 
-static esp_err_t consume_frame(wt_bsp_csi_t csi, bool panel)
+static esp_err_t consume_frame(wt_bsp_csi_t csi, bool panel, uint32_t timeout_ms)
 {
     wt_bsp_csi_frame_t frame;
-    esp_err_t err = wt_bsp_csi_acquire_frame(csi, &frame, 20);
+    esp_err_t err = wt_bsp_csi_acquire_frame(csi, &frame, timeout_ms);
     if (err != ESP_OK) {
         return err;
     }
-    if (frame.size != sizeof(s_capture[0])) {
+    if (frame.size != (size_t)PANEL_CAPTURE_W * PANEL_CAPTURE_H * 2) {
         err = ESP_ERR_INVALID_SIZE;
     } else {
 #if CONFIG_WT_FACTORY_P4_UVC
@@ -192,6 +198,56 @@ static esp_err_t consume_frame(wt_bsp_csi_t csi, bool panel)
     return released == ESP_OK ? err : released;
 }
 
+#if PANEL_PREVIEW_SELECTABLE
+static esp_err_t start_preview_profile(bool high_speed)
+{
+    panel_preview_set_active(high_speed);
+    esp_err_t err = open_camera(s_camera.csi, s_camera.bus);
+    if (err == ESP_OK) {
+        /* Verify that the newly configured sensor, ISP and USERPTR queue deliver
+           a frame before publishing the profile to the UI or storing it in NVS. */
+        err = consume_frame(s_camera.csi, false, CAMERA_TIMEOUT_US / 1000);
+    }
+    return err;
+}
+
+esp_err_t panel_preview_switch(bool high_speed)
+{
+    if (!s_camera.csi || panel_capture_status().state != PANEL_CAPTURE_IDLE) return ESP_ERR_INVALID_STATE;
+    const bool previous = panel_preview_high_speed();
+    if (previous == high_speed && s_camera.streaming) return ESP_OK;
+
+    s_camera.streaming = false;
+    s_camera.reset_rate = true;
+    ESP_RETURN_ON_ERROR(wt_bsp_csi_close(s_camera.csi), TAG, "Stop previous camera profile");
+    esp_err_t err = start_preview_profile(high_speed);
+    if (err == ESP_OK && high_speed != previous) err = panel_preview_save(high_speed);
+    if (err == ESP_OK) {
+        s_camera.streaming = true;
+        return ESP_OK;
+    }
+
+    ESP_LOGW(TAG, "Camera profile switch failed: %s", esp_err_to_name(err));
+    esp_err_t cleanup = wt_bsp_csi_close(s_camera.csi);
+    if (cleanup != ESP_OK) {
+        /* CSI still owns the queue. Leave processing offline and keep the last
+           saved choice visible. A retry must close CSI before reusing its slots. */
+        panel_preview_set_active(previous);
+        ESP_LOGE(TAG, "Discard failed camera profile: %s", esp_err_to_name(cleanup));
+        return cleanup;
+    }
+    if (high_speed != previous) {
+        esp_err_t restored = start_preview_profile(previous);
+        s_camera.streaming = restored == ESP_OK;
+        if (!s_camera.streaming) {
+            ESP_LOGE(TAG, "Restore camera profile: %s", esp_err_to_name(restored));
+            ESP_ERROR_CHECK_WITHOUT_ABORT(wt_bsp_csi_close(s_camera.csi));
+        }
+    }
+    return err;
+}
+#endif
+
 void factory_p4_run(const factory_radio_t *radio)
 {
     ESP_RETURN_VOID_ON_ERROR(wt_bsp_init(), TAG, "Initialize board");
@@ -203,6 +259,9 @@ void factory_p4_run(const factory_radio_t *radio)
     wt_bsp_csi_t csi = wt_bsp_get_handle(WT_BSP_DEVICE_CSI);
     wt_bsp_button_t button = wt_bsp_get_handle(WT_BSP_DEVICE_BUTTON);
     panel_language_load();
+#if PANEL_PREVIEW_SELECTABLE
+    panel_preview_load();
+#endif
     const esp_err_t panel_err = factory_panel_open(dsi);
     const int64_t splash_started = panel_err == ESP_OK ? panel_splash_begin(dsi) : 0;
     factory_disk_t disk;
@@ -233,8 +292,10 @@ void factory_p4_run(const factory_radio_t *radio)
         ESP_ERROR_CHECK_WITHOUT_ABORT(wt_bsp_dsi_close(dsi));
     }
 
-    bool capture = open_camera(csi, bus) == ESP_OK;
-    if (!capture) {
+    s_camera.csi = csi;
+    s_camera.bus = bus;
+    s_camera.streaming = open_camera(csi, bus) == ESP_OK;
+    if (!s_camera.streaming) {
         ESP_ERROR_CHECK_WITHOUT_ABORT(wt_bsp_csi_close(csi));
     }
 #if CONFIG_WT_FACTORY_P4_UVC
@@ -249,24 +310,31 @@ void factory_p4_run(const factory_radio_t *radio)
     int64_t next_status = 0;
     int64_t rate_start = esp_timer_get_time();
     unsigned frames = 0;
-    ESP_LOGI(TAG, "Display=%d touch=%d CSI=%d SD=%d", panel, touch_err == ESP_OK, capture, disk_ok);
+    ESP_LOGI(TAG, "Display=%d touch=%d CSI=%d SD=%d", panel, touch_err == ESP_OK, s_camera.streaming, disk_ok);
     for (;;) {
         if (panel) {
             panel_ui_poll();
         }
-        if (capture) {
-            esp_err_t err = consume_frame(csi, panel);
+        if (s_camera.reset_rate) {
+            s_camera.reset_rate = false;
+            rate_start = esp_timer_get_time();
+            frames = 0;
+            last_frame = 0;
+            next_status = 0;
+        }
+        if (s_camera.streaming) {
+            esp_err_t err = consume_frame(csi, panel, 20);
             if (err == ESP_OK) {
                 last_frame = esp_timer_get_time();
                 ++frames;
             } else if (err != ESP_ERR_TIMEOUT) {
                 ESP_LOGE(TAG, "CSI frame: %s", esp_err_to_name(err));
-                capture = false;
+                s_camera.streaming = false;
                 ESP_ERROR_CHECK_WITHOUT_ABORT(wt_bsp_csi_close(csi));
             }
         }
         const int64_t now = esp_timer_get_time();
-        const bool healthy = capture && last_frame && now - last_frame < CAMERA_TIMEOUT_US;
+        const bool healthy = s_camera.streaming && last_frame && now - last_frame < CAMERA_TIMEOUT_US;
         if (healthy != camera_ok) {
             camera_ok = healthy;
 #if !CONFIG_WT_FACTORY_P4_UVC
@@ -320,13 +388,13 @@ void factory_p4_run(const factory_radio_t *radio)
                 }
                 panel_ui_status(camera_ok, fps, radio ? &wifi : NULL);
             }
-            if (radio && !radio_started && (camera_ok || !capture || now > CAMERA_TIMEOUT_US)) {
+            if (radio && !radio_started && (camera_ok || !s_camera.streaming || now > CAMERA_TIMEOUT_US)) {
                 radio->start();
                 radio_started = true;
             }
             next_status = now + 500000;
         }
-        if (!capture) {
+        if (!s_camera.streaming) {
             vTaskDelay(pdMS_TO_TICKS(10));
         }
     }

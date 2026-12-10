@@ -1,5 +1,5 @@
 CONFIG_WT_BSP_BOARD_WT9932P4C61_TINY=y
-# Use the tested 60 FPS sensor and panel timings for the onboard viewfinder.
+# Start with the high-speed profile until a choice is saved on the device.
 CONFIG_WT_FACTORY_P4_PREVIEW_720P60=y
 # Keep PSRAM writes coherent on the tested ESP32-P4 v3.2.
 CONFIG_CACHE_L2_CACHE_LINE_64B=y

@@ -28,7 +28,7 @@ static struct {
     camera_action_cb_t action;
     camera_view_state_t state;
     bool drawn;
-    /* At most 12 settings options plus the underlying buttons and dismiss targets. */
+    /* At most 14 settings options plus the underlying buttons and dismiss targets. */
     control_t controls[32];
     unsigned control_count;
 } view;
@@ -391,6 +391,7 @@ static void draw_notice(void)
     case CAMERA_NOTICE_NO_CARD: text = copy("请插入存储卡", "Insert SD card"); break;
     case CAMERA_NOTICE_NO_SIGNAL: text = copy("相机未就绪", "Camera unavailable"); break;
     case CAMERA_NOTICE_PREFS_FAILED: text = copy("设置保存失败", "Could not save settings"); break;
+    case CAMERA_NOTICE_PREVIEW_FAILED: text = copy("取景档位切换失败", "Could not switch preview mode"); break;
     default: return;
     }
     toast(text, s->notice == CAMERA_NOTICE_SAVED);
@@ -445,12 +446,28 @@ static void draw_settings_row(lv_obj_t *body, camera_option_t key, int top)
     }
 }
 
+static void draw_preview_row(lv_obj_t *body, int top)
+{
+    label(body, copy("取景档位", "Preview mode"), 24, top + 12, 432,
+          LV_TEXT_ALIGN_LEFT, &camera_font_17_group, 0xd7dad6);
+    for (unsigned high_speed = 0; high_speed < 2; ++high_speed) {
+        bool selected = (bool)high_speed == view.state.preview_high_speed;
+        int x = 24 + high_speed * 219;
+        lv_obj_t *button = box(body, x, top + 33, 213, 60, selected ? MEDIA_AMBER : MEDIA_BUTTON, 13, LV_OPA_COVER);
+        const char *name = high_speed ? copy("高速", "High speed") : copy("宽视野", "Wide view");
+        label(button, name, 0, 19, 213, LV_TEXT_ALIGN_CENTER, &camera_font_17, selected ? INK : WHITE);
+        label(button, high_speed ? "720p · 60 FPS" : "1080p · 30 FPS", 0, 42, 213, LV_TEXT_ALIGN_CENTER,
+              &camera_font_15, selected ? INK : 0xd7dad6);
+        bind(button, CAMERA_ACT_PREVIEW_MODE, 0, high_speed);
+    }
+}
+
 static void draw_settings(void)
 {
     draw_scrim();
     camera_mode_t mode = view.state.mode;
     int rows = mode == CAMERA_PHOTO ? 1 : mode == CAMERA_VIDEO ? 2 : 3;
-    int height = 203 + (rows - 1) * 113;
+    int height = 203 + (rows - 1 + view.state.preview_selectable) * 113;
     lv_obj_t *body = sheet(0, HEIGHT - height, WIDTH, height, false);
     char title[48];
     snprintf(title, sizeof(title), "%s%s", mode_name(mode), copy("设置", " settings"));
@@ -459,6 +476,7 @@ static void draw_settings(void)
     draw_settings_row(body, CAMERA_DELAY, 84);
     if (rows >= 2) draw_settings_row(body, CAMERA_LIMIT, 197);
     if (rows == 3) draw_settings_row(body, CAMERA_INTERVAL, 310);
+    if (view.state.preview_selectable) draw_preview_row(body, 84 + 113 * rows);
     draw_back(CAMERA_ACT_DISMISS);
 }
 
@@ -529,7 +547,9 @@ void panel_camera_view_update(const camera_view_state_t *state)
                          previous.mode != state->mode || previous.english != state->english ||
                          previous.notice != state->notice || previous.prefs.delay_s != state->prefs.delay_s ||
                          previous.prefs.limit_s != state->prefs.limit_s ||
-                         previous.prefs.interval_s != state->prefs.interval_s;
+                         previous.prefs.interval_s != state->prefs.interval_s ||
+                         previous.preview_selectable != state->preview_selectable ||
+                         previous.preview_high_speed != state->preview_high_speed;
     view.state = *state;
     if (changed) {
         rebuild();

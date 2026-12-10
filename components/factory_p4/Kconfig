@@ -3,6 +3,7 @@ menu "P4 factory"
         bool
         default y
         select CAMERA_SC2336_MIPI_RAW8_1920X1080_30FPS
+        select CAMERA_SC2336_MIPI_RAW10_1280X720_60FPS if WT_BSP_BOARD_WT9932P4C61_TINY && !WT_FACTORY_P4_UVC
         select LV_USE_CANVAS if !WT_FACTORY_P4_UVC
 
     config WT_FACTORY_PANEL_FONTS
@@ -30,14 +31,13 @@ menu "P4 factory"
             With this option off, first boot uses Simplified Chinese.
 
     config WT_FACTORY_P4_PREVIEW_720P60
-        bool "Use the SC2336 720p60 window for local preview"
+        bool "Use 720p60 as the initial viewfinder profile"
         depends on WT_BSP_BOARD_WT9932P4C61_TINY && !WT_FACTORY_P4_UVC
         default n
-        select CAMERA_SC2336_MIPI_RAW10_1280X720_60FPS
         help
-            Use the sensor's central 1280x720 window at 60 frames per second.
-            Disable to read 1920x1080 at 30 frames per second for a wider
-            4:3 field of view. Photos and recordings use the selected window.
+            Select the initial profile until the user chooses one in the
+            fullscreen camera settings. Disable for a wider 1080p30 view.
+            Both profiles are available at runtime.
 
     config WT_FACTORY_WIFI_QR
         bool

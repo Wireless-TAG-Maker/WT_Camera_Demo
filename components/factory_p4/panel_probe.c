@@ -3,6 +3,7 @@
  * @brief Bound the ST7102 ID read on an empty or unresponsive DSI connector.
  */
 #include "panel_ui.h"
+#include "panel_preview_mode.h"
 
 #include "esp_lcd_panel_io.h"
 #include "esp_timer.h"
@@ -74,9 +75,9 @@ esp_err_t factory_panel_open(wt_bsp_dsi_t dsi)
 #else
     const wt_bsp_dsi_open_options_t options = {
         .num_frame_buffers = 3,
-#if CONFIG_WT_FACTORY_P4_PREVIEW_720P60
-        /* 562 clocks × 797 lines gives 71.4 Hz. Leave headroom for 60 camera
-           frames/s without the PSRAM traffic of the 119 Hz display benchmark. */
+#if PANEL_PREVIEW_SELECTABLE
+        /* 71.4 Hz leaves headroom for 60 FPS without restarting the display
+           when switching between the two SC2336 frame rates. */
         .pixel_clock_source = MIPI_DSI_DPI_CLK_SRC_PLL_F160M,
         .pixel_clock_mhz = 160.0f / 5.0f,
 #endif

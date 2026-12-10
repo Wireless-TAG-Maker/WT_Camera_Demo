@@ -1,12 +1,13 @@
 /**
  * @file sc2336_preview.c
- * @brief Start the ISP with the timing and exposure range of the SC2336 720p60 mode.
+ * @brief Start the ISP with the timing and exposure range of the selected SC2336 mode.
  */
 #include <inttypes.h>
 #include <string.h>
 #include "esp_cam_sensor.h"
 #include "esp_check.h"
 #include "panel_geometry.h"
+#include "panel_preview_mode.h"
 #include "sc2336.h"
 
 static const char *TAG = "sc2336_preview";
@@ -27,12 +28,15 @@ esp_err_t __wrap_esp_cam_sensor_set_format(esp_cam_sensor_device_t *dev, const e
 
     esp_cam_sensor_format_array_t modes;
     ESP_RETURN_ON_ERROR(esp_cam_sensor_query_format(dev, &modes), TAG, "Read SC2336 formats");
+    const bool fast = panel_preview_high_speed();
+    const esp_cam_sensor_output_format_t raw = fast ? ESP_CAM_SENSOR_PIXFORMAT_RAW10 : ESP_CAM_SENSOR_PIXFORMAT_RAW8;
     for (uint32_t i = 0; i < modes.count; ++i) {
         const esp_cam_sensor_format_t *mode = &modes.format_array[i];
         if (mode->width != P4_CAMERA_WIDTH || mode->height != P4_CAMERA_HEIGHT ||
-                mode->fps != P4_CAMERA_FPS || mode->format != ESP_CAM_SENSOR_PIXFORMAT_RAW10) {
+                mode->fps != P4_CAMERA_FPS || mode->format != raw) {
             continue;
         }
+        if (!fast) return __real_esp_cam_sensor_set_format(dev, mode);
         ESP_RETURN_ON_FALSE(mode->isp_info, ESP_ERR_INVALID_STATE, TAG, "Missing 720p60 ISP timing");
         s_format = *mode;
         ESP_RETURN_ON_ERROR(__real_esp_cam_sensor_set_format(dev, &s_format), TAG, "Load SC2336 720p60");

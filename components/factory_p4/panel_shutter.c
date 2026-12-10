@@ -9,6 +9,7 @@
 #include "panel_camera_prefs.h"
 #include "panel_camera_view.h"
 #include "panel_capture.h"
+#include "panel_preview_mode.h"
 
 #define SECOND_US INT64_C(1000000)
 #define FLASH_US INT64_C(120000)
@@ -149,6 +150,16 @@ static void camera_action(camera_action_t action, int key, unsigned value)
             esp_err_t err = panel_camera_prefs_set(s_view.mode, key, (uint16_t)value);
             s_view.prefs = panel_camera_prefs_get(s_view.mode);
             if (err != ESP_OK) notify(CAMERA_NOTICE_PREFS_FAILED, now);
+        } else if (action == CAMERA_ACT_PREVIEW_MODE && s_view.preview_selectable && value <= 1 &&
+                   s_view.phase == CAMERA_IDLE && ((bool)value != s_view.preview_high_speed || !s_camera_ready)) {
+            esp_err_t err = panel_preview_switch((bool)value);
+            s_view.preview_high_speed = panel_preview_high_speed();
+            if (err == ESP_OK) {
+                s_view.page = CAMERA_FINDER;
+                s_view.notice = CAMERA_NOTICE_NONE;
+            } else {
+                notify(CAMERA_NOTICE_PREVIEW_FAILED, esp_timer_get_time());
+            }
         }
     } else if (s_view.page == CAMERA_CONFIRM) {
         if (action == CAMERA_ACT_FINISH) finish_movie(true);
@@ -201,6 +212,8 @@ void panel_shutter_enter(void)
         .mode = CAMERA_PHOTO, .prefs = panel_camera_prefs_get(CAMERA_PHOTO),
         .ready = s_camera_ready && s_mounted,
         .english = panel_language_english(),
+        .preview_selectable = PANEL_PREVIEW_SELECTABLE,
+        .preview_high_speed = panel_preview_high_speed(),
     };
     render();
 }

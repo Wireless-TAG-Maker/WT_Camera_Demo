@@ -24,23 +24,24 @@
 
 enum {
     STAGE_W = 540, STAGE_H = 405,
-    STAGE_SCALE_16 = STAGE_W * 16 / PANEL_CROP_W,
+    WIDE_CROP_W = PANEL_CROP_WIDTH(P4_WIDE_HEIGHT),
+    FAST_CROP_W = PANEL_CROP_WIDTH(P4_FAST_HEIGHT),
+    STAGE_SCALE_16 = STAGE_W * 16 / WIDE_CROP_W,
     ROTATED_SCALE_16 = 19,
     STAGE_ALIGNMENT = 128,
     STAGE_BYTES = (STAGE_W * STAGE_H * 2 + STAGE_ALIGNMENT - 1) & ~(STAGE_ALIGNMENT - 1),
     MIN_CLEAR_ROWS = 16, /* One PPA call is cheaper than splitting tiny gaps between glyphs. */
 };
 
-_Static_assert(PANEL_CAPTURE_H % SOURCE_ROW_STEP == 0, "Whole source row groups required");
-_Static_assert(PANEL_CAPTURE_CROP_X + PANEL_CROP_W <= PANEL_CAPTURE_W, "Crop must fit the CSI frame");
-_Static_assert(PANEL_CROP_W * PANEL_PREVIEW_SCALE_16 == PANEL_VIDEO_W * 16 &&
-               PANEL_CAPTURE_H * PANEL_PREVIEW_SCALE_16 == PANEL_VIDEO_H * 16, "Viewfinder must be filled");
-#if !CONFIG_WT_FACTORY_P4_PREVIEW_720P60
-_Static_assert(PANEL_CROP_W * STAGE_SCALE_16 == STAGE_W * 16 &&
-               PANEL_CAPTURE_H * STAGE_SCALE_16 == STAGE_H * 16, "Crop must fill the intermediate buffer");
+_Static_assert(P4_WIDE_HEIGHT % SOURCE_ROW_STEP == 0 && P4_FAST_HEIGHT % SOURCE_ROW_STEP == 0,
+               "Whole source row groups required");
+_Static_assert(WIDE_CROP_W <= P4_WIDE_WIDTH && FAST_CROP_W <= P4_FAST_WIDTH, "Crop must fit both sensor modes");
+_Static_assert(PANEL_VIDEO_W * 16 % WIDE_CROP_W == 0 && PANEL_VIDEO_W * 16 % FAST_CROP_W == 0 &&
+               PANEL_VIDEO_W * 3 == PANEL_VIDEO_H * 4, "Both crops must exactly fill the viewfinder");
+_Static_assert(WIDE_CROP_W * STAGE_SCALE_16 == STAGE_W * 16 &&
+               P4_WIDE_HEIGHT * STAGE_SCALE_16 == STAGE_H * 16, "Wide crop must fill the intermediate buffer");
 _Static_assert(STAGE_H * ROTATED_SCALE_16 / 16 == PANEL_WIDTH &&
                (STAGE_W / 2) * ROTATED_SCALE_16 / 16 * 2 == PANEL_HEIGHT, "Rotated halves must fill the LCD");
-#endif
 _Static_assert(PANEL_HINT_X >= PANEL_VIDEO_X && PANEL_HINT_Y >= PANEL_VIDEO_Y &&
                PANEL_HINT_X + PANEL_HINT_W <= PANEL_VIDEO_X + PANEL_VIDEO_W &&
                PANEL_HINT_Y + PANEL_HINT_H <= PANEL_VIDEO_Y + PANEL_VIDEO_H, "Button must fit the viewfinder");
@@ -67,9 +68,7 @@ static EXT_RAM_BSS_ATTR uint8_t s_canvas[PANEL_WIDTH * PANEL_HEIGHT * HUD_BPP]
 static uint16_t s_first_ink[PANEL_HEIGHT]; /* Leftmost nonzero alpha, UINT16_MAX for a clear row. */
 static bool s_canvas_is_hud;
 static const uint8_t *s_hint_bgra;
-#if !CONFIG_WT_FACTORY_P4_PREVIEW_720P60
 static EXT_RAM_BSS_ATTR uint8_t s_stage[STAGE_BYTES] __attribute__((aligned(STAGE_ALIGNMENT)));
-#endif
 static wt_bsp_dsi_t s_dsi;
 static ppa_client_handle_t s_srm, s_blend;
 static scan_buffer_t s_buffers[NUM_BUFFERS];
@@ -226,23 +225,24 @@ static esp_err_t draw_window(const void *src, uint8_t *dst)
     return blend_layer(dst, PANEL_HINT_X, PANEL_HINT_Y, hint);
 }
 
-#if CONFIG_WT_FACTORY_P4_PREVIEW_720P60
+#if PANEL_PREVIEW_SELECTABLE
 /* The PPA truncates each scaled block. At 11/16, 45 columns yield exactly 30
  * LCD rows and 30 columns yield 20. Both edges and the centre therefore land
  * at their 2/3 coordinates, with less than one pixel of drift inside a strip. */
 enum { FULL_ROW_STEP = 3, EDGE_COLS = 30, STRIP_COLS = 45, STRIP_SCALE_16 = 11 };
-_Static_assert(PANEL_CROP_W == 2 * EDGE_COLS + 20 * STRIP_COLS &&
+_Static_assert(FAST_CROP_W == 2 * EDGE_COLS + 20 * STRIP_COLS &&
                PANEL_HEIGHT == 2 * (EDGE_COLS * STRIP_SCALE_16 / 16) + 20 * (STRIP_COLS * STRIP_SCALE_16 / 16) &&
-               PANEL_CAPTURE_H == PANEL_WIDTH / 2 * FULL_ROW_STEP, "60 FPS strips must fill the panel");
+               P4_FAST_HEIGHT == PANEL_WIDTH / 2 * FULL_ROW_STEP, "60 FPS strips must fill the panel");
 
-static esp_err_t draw_fullscreen(const void *src, uint8_t *dst)
+static esp_err_t draw_fullscreen_fast(const void *src, uint8_t *dst)
 {
     /* A three-row input pitch samples 240 lines across the 720-line capture.
        Rotate and double those samples directly into the 480-pixel LCD width. */
+    const unsigned capture_w = PANEL_BUFFER_WIDTH(P4_FAST_WIDTH, P4_FAST_HEIGHT);
     ppa_srm_oper_config_t op = {
         .in = {
-            .buffer = src, .pic_w = PANEL_CAPTURE_W * FULL_ROW_STEP, .pic_h = PANEL_CAPTURE_H / FULL_ROW_STEP,
-            .block_h = PANEL_CAPTURE_H / FULL_ROW_STEP, .srm_cm = PPA_SRM_COLOR_MODE_RGB565,
+            .buffer = src, .pic_w = capture_w * FULL_ROW_STEP, .pic_h = P4_FAST_HEIGHT / FULL_ROW_STEP,
+            .block_h = P4_FAST_HEIGHT / FULL_ROW_STEP, .srm_cm = PPA_SRM_COLOR_MODE_RGB565,
         },
         .out = {
             .buffer = dst, .buffer_size = FRAME_BYTES, .pic_w = PANEL_WIDTH, .pic_h = PANEL_HEIGHT,
@@ -252,17 +252,21 @@ static esp_err_t draw_fullscreen(const void *src, uint8_t *dst)
         .scale_x = STRIP_SCALE_16 / 16.0f, .scale_y = 2.0f,
         .mode = PPA_TRANS_MODE_BLOCKING,
     };
-    for (unsigned x = 0; x < PANEL_CROP_W; x += op.in.block_w) {
-        op.in.block_w = (x == 0 || x == PANEL_CROP_W - EDGE_COLS) ? EDGE_COLS : STRIP_COLS;
-        op.in.block_offset_x = PANEL_CAPTURE_CROP_X + x;
+    for (unsigned x = 0; x < FAST_CROP_W; x += op.in.block_w) {
+        op.in.block_w = (x == 0 || x == FAST_CROP_W - EDGE_COLS) ? EDGE_COLS : STRIP_COLS;
+        op.in.block_offset_x = (capture_w - FAST_CROP_W) / 2 + x;
         op.out.block_offset_y = x * 2 / 3;
         ESP_RETURN_ON_ERROR(ppa_do_scale_rotate_mirror(s_srm, &op), TAG, "Render fullscreen strip");
     }
     return ESP_OK;
 }
-#else
+#endif
+
 static esp_err_t draw_fullscreen(const void *src, uint8_t *dst)
 {
+#if PANEL_PREVIEW_SELECTABLE
+    if (panel_preview_high_speed()) return draw_fullscreen_fast(src, dst);
+#endif
     const ppa_out_pic_blk_config_t stage = {
         .buffer = s_stage, .buffer_size = sizeof(s_stage), .pic_w = STAGE_W, .pic_h = STAGE_H,
         .srm_cm = PPA_SRM_COLOR_MODE_RGB565,
@@ -291,7 +295,6 @@ static esp_err_t draw_fullscreen(const void *src, uint8_t *dst)
     }
     return ESP_OK;
 }
-#endif
 
 static esp_err_t blend_hud_rows(uint8_t *dst, int y, int height)
 {

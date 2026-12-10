@@ -33,6 +33,8 @@
 static const char *TAG = "panel_ui";
 LV_IMAGE_DECLARE(panel_brand_logo);
 static lv_obj_t *s_live_dot, *s_live_text, *s_rate, *s_history_bars[HISTORY_BARS];
+static lv_obj_t *s_resolution;
+static unsigned s_displayed_height;
 static uint8_t s_history[HISTORY_BARS];
 static lv_obj_t *s_title, *s_language, *s_sensor_title, *s_frame_title, *s_rate_title, *s_touch_title, *s_touch_state;
 static lv_obj_t *s_storage_title;
@@ -174,6 +176,18 @@ static void leave_preview(void)
 }
 #endif
 
+static void refresh_resolution(void)
+{
+    unsigned height = P4_CAMERA_HEIGHT;
+    if (s_displayed_height == height) return;
+    s_displayed_height = height;
+    lv_label_set_text_fmt(s_resolution, "%up", height);
+    memset(s_history, 0, sizeof(s_history));
+#if !CONFIG_WT_FACTORY_P4_UVC
+    s_view_changed = true;
+#endif
+}
+
 static void make_viewfinder(lv_obj_t *root, bool storage_present)
 {
     lv_obj_t *frame = panel_box(root, 14, 76, 452, 278, EDGE, 4);
@@ -211,8 +225,8 @@ static void make_viewfinder(lv_obj_t *root, bool storage_present)
     panel_label(rail, "SC2336", 7, 32, LV_FONT_DEFAULT, PAPER);
     panel_box(rail, 7, 60, 67, 1, EDGE, 0);
     s_frame_title = panel_label(rail, "", 7, 70, LV_FONT_DEFAULT, MUTED);
-    lv_obj_t *resolution = panel_label(rail, "", 7, 91, LV_FONT_DEFAULT, PAPER);
-    lv_label_set_text_fmt(resolution, "%up", P4_CAMERA_HEIGHT);
+    s_resolution = panel_label(rail, "", 7, 91, LV_FONT_DEFAULT, PAPER);
+    refresh_resolution();
     panel_box(rail, 7, 119, 67, 1, EDGE, 0);
     s_rate_title = panel_label(rail, "", 7, 129, LV_FONT_DEFAULT, MUTED);
     s_rate = panel_label(rail, "--", 6, 148, &lv_font_montserrat_28, ACCENT);
@@ -529,6 +543,7 @@ esp_err_t panel_ui_start(wt_bsp_dsi_t dsi, wt_bsp_touch_t touch, const factory_d
 
 void panel_ui_status(bool camera_ready, int fps, const factory_wifi_status_t *wifi)
 {
+    refresh_resolution();
     poll_disk();
     if (s_language_error_until && esp_timer_get_time() >= s_language_error_until) {
         s_language_error_until = 0;

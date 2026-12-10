@@ -17,7 +17,6 @@
 #include "freertos/task.h"
 
 #define RAW_BYTES ((size_t)PANEL_CROP_W * PANEL_CAPTURE_H * 2)
-#define CSI_BYTES ((size_t)PANEL_CAPTURE_W * PANEL_CAPTURE_H * 2)
 #define SECOND_US INT64_C(1000000)
 #define CAMERA_WAIT_MS 5000
 
@@ -72,7 +71,7 @@ static esp_err_t open_session(capture_session_t *session, const capture_job_t *j
     }
     const jpeg_encode_memory_alloc_cfg_t out = {.buffer_direction = JPEG_ENC_ALLOC_OUTPUT_BUFFER};
     if (!s_spare) {
-        s_spare = heap_caps_aligned_alloc(128, CSI_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        s_spare = heap_caps_aligned_alloc(128, PANEL_MAX_CAPTURE_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     }
     session->jpeg = jpeg_alloc_encoder_mem(RAW_BYTES / 2, &out, &session->jpeg_capacity);
     if (!s_spare || !session->jpeg) {
@@ -126,7 +125,7 @@ static void end_session(capture_session_t *session, esp_err_t err, bool keep_fra
 
 static esp_err_t encode(capture_session_t *session, uint8_t *pixels, uint32_t *size)
 {
-#if PANEL_CAPTURE_W != PANEL_CROP_W
+#if !PANEL_ISP_CROP
     /* On the original P4 the sensor delivers uncropped rows. This buffer is
        exclusively ours until the worker offers it to CSI for a later sample. */
     for (unsigned row = 0; row < PANEL_CAPTURE_H; ++row) {
