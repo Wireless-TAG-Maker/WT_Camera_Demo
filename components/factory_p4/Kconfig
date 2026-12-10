@@ -36,8 +36,8 @@ menu "P4 factory"
         select CAMERA_SC2336_MIPI_RAW10_1280X720_60FPS
         help
             Use the sensor's central 1280x720 window at 60 frames per second.
-            The default reads 1920x1080 at 30 frames per second to obtain
-            the largest 4:3 field of view for the display.
+            Disable to read 1920x1080 at 30 frames per second for a wider
+            4:3 field of view. Photos and recordings use the selected window.
 
     config WT_FACTORY_WIFI_QR
         bool

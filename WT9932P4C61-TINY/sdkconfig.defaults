@@ -1,7 +1,6 @@
 CONFIG_WT_BSP_BOARD_WT9932P4C61_TINY=y
-# Keep the tested sensor mode table available alongside the 1080p30 default.
-CONFIG_CAMERA_SC2336_MIPI_RAW10_1280X720_60FPS=y
-# CONFIG_WT_FACTORY_P4_PREVIEW_720P60 is not set
+# Use the tested 60 FPS sensor and panel timings for the onboard viewfinder.
+CONFIG_WT_FACTORY_P4_PREVIEW_720P60=y
 # Keep PSRAM writes coherent on the tested ESP32-P4 v3.2.
 CONFIG_CACHE_L2_CACHE_LINE_64B=y
 CONFIG_SLAVE_IDF_TARGET_ESP32C61=y

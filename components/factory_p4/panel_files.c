@@ -40,16 +40,17 @@ typedef struct {
     char *directory;
     char name[NAME_BYTES];
     size_t offset;
+    size_t page_count;
     file_entry_t rows[PAGE_ROWS];
     unsigned count;
-    bool more, at_edge;
+    bool at_edge;
     panel_photo_t photo;
     esp_err_t error;
     atomic_bool cancel, done;
 } file_job_t;
 
 static lv_obj_t *s_screen, *s_body, *s_controls, *s_top_shade, *s_bottom_shade;
-static lv_obj_t *s_title, *s_subtitle, *s_status, *s_back_button, *s_prev, *s_next;
+static lv_obj_t *s_title, *s_subtitle, *s_status, *s_page, *s_back_button, *s_prev, *s_next;
 static void (*s_back)(void);
 static bool s_viewing;
 static size_t s_offset;
@@ -85,6 +86,7 @@ static void read_directory(file_job_t *job)
         return;
     }
     const bool listing = job->action == READ_PAGE;
+    const size_t requested_page = job->offset / PAGE_ROWS;
     size_t index = 0, previous_offset = 0;
     char previous[NAME_BYTES] = "";
     bool passed_anchor = false, picked = false;
@@ -102,14 +104,13 @@ static void read_directory(file_job_t *job)
         if (!visible_name(entry->d_name)) continue;
         size_t current = index++;
         if (listing) {
-            if (current < job->offset) continue;
-            if (job->count == PAGE_ROWS) {
-                job->more = true;
-                break;
-            }
-            file_entry_t *row = &job->rows[job->count++];
+            /* Keep the last available page if the directory shrank since the last read. */
+            if (current / PAGE_ROWS > requested_page) continue;
+            unsigned slot = current % PAGE_ROWS;
+            file_entry_t *row = &job->rows[slot];
             strlcpy(row->name, entry->d_name, sizeof(row->name));
             row->directory = entry->d_type == DT_DIR;
+            job->count = slot + 1;
             continue;
         }
         if (entry->d_type == DT_DIR || !panel_photo_supported(entry->d_name)) continue;
@@ -135,7 +136,10 @@ static void read_directory(file_job_t *job)
         }
     }
     closedir(dir);
-    if (!listing && !picked && job->error == ESP_OK && !atomic_load(&job->cancel)) {
+    if (listing) {
+        job->page_count = index ? 1 + (index - 1) / PAGE_ROWS : 1;
+        if (requested_page >= job->page_count) job->offset = (job->page_count - 1) * PAGE_ROWS;
+    } else if (!picked && job->error == ESP_OK && !atomic_load(&job->cancel)) {
         if (passed_anchor) job->at_edge = true;
         else job->error = ESP_ERR_NOT_FOUND;
     }
@@ -258,6 +262,8 @@ static void place_nav_button(lv_obj_t *button, bool forward, bool viewing)
 static void set_layout(bool viewing)
 {
     s_viewing = viewing;
+    lv_obj_add_flag(s_page, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_align(s_status, LV_ALIGN_BOTTOM_MID, 0, viewing ? -36 : -62);
     lv_obj_set_y(s_body, viewing ? 0 : LIST_Y);
     lv_obj_set_height(s_body, viewing ? PANEL_PHOTO_HEIGHT : (PAGE_ROWS - 1) * ROW_STEP + ROW_HEIGHT);
     lv_obj_set_style_bg_color(s_body, lv_color_hex(viewing ? 0 : MEDIA_SHEET), 0);
@@ -341,19 +347,24 @@ static void select_entry(lv_event_t *event)
         show_nav(true, true);
         submit(READ_PHOTO);
     } else {
-        note(panel_text("可预览 JPG / PNG", "Preview: JPG / PNG"));
+        note(panel_text("没有预览，可查看 JPG / PNG", "No preview. Open JPG / PNG files."));
     }
 }
 
 static void display_list(file_job_t *job)
 {
     clear_body();
-    show_nav(s_offset > 0, job->more);
     if (job->error) {
         body_message(panel_text("无法读取文件夹", "Cannot read this folder"), &gallery_icon_folder);
         note(panel_text("请检查 SD 卡", "Check the SD card"));
         return;
     }
+    s_offset = job->offset;
+    const unsigned page = (unsigned)(s_offset / PAGE_ROWS + 1);
+    show_nav(page > 1, page < job->page_count);
+    note("");
+    lv_label_set_text_fmt(s_page, panel_text("第 %u / %u 页", "Page %u / %u"), page, (unsigned)job->page_count);
+    lv_obj_remove_flag(s_page, LV_OBJ_FLAG_HIDDEN);
     memcpy(s_rows, job->rows, job->count * sizeof(*s_rows));
     for (unsigned i = 0; i < job->count; ++i) {
         file_entry_t *entry = &s_rows[i];
@@ -388,13 +399,7 @@ static void display_list(file_job_t *job)
         lv_obj_add_event_cb(row, select_entry, LV_EVENT_CLICKED, entry);
     }
     if (!job->count) {
-        body_message(s_offset ? panel_text("此页没有文件", "No files on this page")
-                              : panel_text("文件夹为空", "Empty folder"), &gallery_icon_folder);
-    }
-    if (s_offset || job->more) {
-        lv_label_set_text_fmt(s_status, panel_text("第 %u 页", "Page %u"), (unsigned)(s_offset / PAGE_ROWS + 1));
-    } else {
-        note("");
+        body_message(panel_text("文件夹为空", "Empty folder"), &gallery_icon_folder);
     }
 }
 
@@ -555,7 +560,8 @@ void panel_files_open(void (*back)(void))
     s_status = panel_label(s_controls, "", 0, 0, LV_FONT_DEFAULT, SECONDARY);
     lv_obj_set_width(s_status, 316);
     lv_obj_set_style_text_align(s_status, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(s_status, LV_ALIGN_BOTTOM_MID, 0, -36);
+    s_page = panel_label(s_controls, "", 0, 0, &lv_font_montserrat_20, WHITE);
+    lv_obj_align(s_page, LV_ALIGN_BOTTOM_MID, 0, -33);
     panel_photo_canvas_bind(s_body, s_controls, s_status, navigate);
     lv_screen_load(s_screen);
     list_page();
