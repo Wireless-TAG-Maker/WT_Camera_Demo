@@ -1,9 +1,13 @@
 menu "P4 factory"
+    config WT_FACTORY_P4_SELECTABLE_PREVIEW
+        bool
+        default y if (WT_BSP_BOARD_WT9932P4C61_TINY || WT_BSP_BOARD_WT9932P4X_TINY) && !WT_FACTORY_P4_UVC
+
     config WT_FACTORY_SC2336_FULL_FRAME
         bool
         default y
         select CAMERA_SC2336_MIPI_RAW8_1920X1080_30FPS
-        select CAMERA_SC2336_MIPI_RAW10_1280X720_60FPS if WT_BSP_BOARD_WT9932P4C61_TINY && !WT_FACTORY_P4_UVC
+        select CAMERA_SC2336_MIPI_RAW10_1280X720_60FPS if WT_FACTORY_P4_SELECTABLE_PREVIEW
         select LV_USE_CANVAS if !WT_FACTORY_P4_UVC
 
     config WT_FACTORY_PANEL_FONTS
@@ -32,7 +36,7 @@ menu "P4 factory"
 
     config WT_FACTORY_P4_PREVIEW_720P60
         bool "Use 720p60 as the initial viewfinder profile"
-        depends on WT_BSP_BOARD_WT9932P4C61_TINY && !WT_FACTORY_P4_UVC
+        depends on WT_FACTORY_P4_SELECTABLE_PREVIEW
         default n
         help
             Select the initial profile until the user chooses one in the

@@ -1,0 +1,324 @@
+dependencies:
+  espressif/cmake_utilities:
+    component_hash: 351350613ceafba240b761b4ea991e0f231ac7a9f59a9ee901f751bddc0bb18f
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=4.1'
+    source:
+      registry_url: https://components.espressif.com
+      type: service
+    version: 0.5.3
+  espressif/esp_cam_sensor:
+    component_hash: 80d07d12ac94b5bd02c0feb81a9d6500f8c2bcae1f2cbb6ad882e20c39a84d35
+    dependencies:
+    - name: espressif/cmake_utilities
+      registry_url: https://components.espressif.com
+      require: private
+      version: 0.*
+    - name: espressif/esp_sccb_intf
+      registry_url: https://components.espressif.com
+      require: private
+      version: '>=0.0.5'
+    - name: idf
+      require: private
+      version: '>=5.3'
+    source:
+      registry_url: https://components.espressif.com
+      type: service
+    targets:
+    - esp32p4
+    - esp32s3
+    - esp32c3
+    - esp32c5
+    - esp32c6
+    - esp32c61
+    - esp32s31
+    version: 2.7.0
+  espressif/esp_h264:
+    component_hash: 3d60078419ceac61cd87579664ae6a5a9b9a42d6f2edf4e23d753af8d2a67da9
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=4.4'
+    source:
+      registry_url: https://components.espressif.com
+      type: service
+    targets:
+    - esp32s3
+    - esp32s31
+    - esp32p4
+    version: 1.4.1
+  espressif/esp_ipa:
+    component_hash: d6d9f6baac6cbc4f7f8e3a127292238b2b37e008a026e7103fa36e088d6c3d1f
+    dependencies:
+    - name: espressif/cmake_utilities
+      registry_url: https://components.espressif.com
+      require: private
+      version: 0.*
+    - name: idf
+      require: private
+      version: '>=5.4'
+    source:
+      registry_url: https://components.espressif.com
+      type: service
+    targets:
+    - esp32p4
+    version: 2.5.0
+  espressif/esp_lcd_touch:
+    component_hash: 3f85a7d95af876f1a6ecca8eb90a81614890d0f03a038390804e5a77e2caf862
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=4.4.2'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.2.1
+  espressif/esp_lcd_touch_st7123:
+    component_hash: c43fd76fb12b4dd1bf30d60e99e4ec150b16e17cafc942a58e6274d4b68e71fe
+    dependencies:
+    - name: espressif/cmake_utilities
+      registry_url: https://components.espressif.com
+      require: private
+      version: 0.*
+    - name: espressif/esp_lcd_touch
+      registry_url: https://components.espressif.com
+      require: public
+      version: ^1
+    - name: idf
+      require: private
+      version: '>=4.4.2'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.0.2
+  espressif/esp_sccb_intf:
+    component_hash: 19581168165db9033bf1ff273c7ce5d37d1a861fc0975c38a06ae65123c084a8
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.3'
+    source:
+      registry_url: https://components.espressif.com
+      type: service
+    version: 1.0.1
+  espressif/esp_video:
+    component_hash: 9f2b39db33a95caf34fbb4c6aa7b23df9694638293644c06bbe9040eaa711b3e
+    dependencies:
+    - name: espressif/cmake_utilities
+      registry_url: https://components.espressif.com
+      require: private
+      version: 0.*
+    - name: espressif/esp_cam_sensor
+      registry_url: https://components.espressif.com
+      require: private
+      version: 2.7.*
+    - matches:
+      - if: $CONFIG{ESP_VIDEO_USE_CUSTOMIZED_ESP_H264_VERSION} == False
+      name: espressif/esp_h264
+      registry_url: https://components.espressif.com
+      require: private
+      rules:
+      - if: target in [esp32p4]
+      version: 1.4.*
+    - name: espressif/esp_ipa
+      registry_url: https://components.espressif.com
+      require: private
+      rules:
+      - if: target in [esp32p4]
+      version: 2.5.*
+    - name: espressif/esp_sccb_intf
+      registry_url: https://components.espressif.com
+      require: private
+      rules:
+      - if: idf_version >= 6.1
+      version: 1.0.*
+    - name: idf
+      require: private
+      version: '>=5.4'
+    - name: espressif/usb_host_uvc
+      registry_url: https://components.espressif.com
+      require: private
+      rules:
+      - if: target in [esp32p4, esp32s3, esp32s31]
+      version: 2.6.*
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    targets:
+    - esp32p4
+    - esp32s3
+    - esp32c3
+    - esp32c5
+    - esp32c6
+    - esp32c61
+    - esp32s31
+    version: 2.6.0
+  espressif/led_strip:
+    component_hash: 027f68f2b57b0dca1d68dff6cc1139d9093825aa808c2bc3ca42bb2ce530fce9
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.2'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 3.1.1
+  espressif/usb:
+    component_hash: 5bcbf1bde509faef0750bbae5595b38e91cbbbd9aa0e3d308be64f9279b78aa0
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.5.3'
+    source:
+      registry_url: https://components.espressif.com
+      type: service
+    targets:
+    - esp32s2
+    - esp32s3
+    - esp32s31
+    - esp32p4
+    - esp32h4
+    - linux
+    version: 1.6.1
+  espressif/usb_host_uvc:
+    component_hash: 7f24762a1fadbc43c76164c527c2bd1d6c972de22a15cb8b5f14d58e11de5b0e
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    - name: espressif/usb
+      registry_url: https://components.espressif.com
+      require: public
+      rules:
+      - if: idf_version >=6.0
+      - if: target not in ["linux"]
+      version: ^1.6.1
+    source:
+      registry_url: https://components.espressif.com
+      type: service
+    targets:
+    - esp32s2
+    - esp32s3
+    - esp32p4
+    - esp32h4
+    - esp32s31
+    - linux
+    version: 2.6.1
+  idf:
+    source:
+      type: idf
+    version: 6.1.0
+  kevincoooool/esp_lcd_st7102:
+    component_hash: 67a5235ebb6c65d5841ea7828f806635a48becd1a216f18d877d889f61468e07
+    dependencies:
+    - matches:
+      - if: idf_version >=6.0
+        version: ^2.1.0
+      - if: idf_version <6.0
+        version: ^0.9.1
+      name: espressif/esp_video
+      registry_url: https://components.espressif.com
+      require: private
+      version: '*'
+    - name: idf
+      require: private
+      version: '>=5.5'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.0.4
+  lvgl/lvgl:
+    component_hash: b702d642e03e95928046d5c6726558e6444e112420c77efa5fdb6650b0a13c5d
+    dependencies: []
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 9.3.0
+  media_avi:
+    dependencies: []
+    source:
+      path: ../components/media_avi
+      type: local
+    version: '*'
+  wt_bsp_button:
+    dependencies: []
+    source:
+      path: ../components/wt_bsp/features/wt_bsp_button
+      type: local
+    version: '*'
+  wt_bsp_csi:
+    dependencies:
+    - name: idf
+      version: '>=6.1'
+    - name: espressif/esp_video
+      require: public
+      version: 2.6.0
+    source:
+      path: ../components/wt_bsp/features/wt_bsp_csi
+      type: local
+    version: '*'
+  wt_bsp_dsi:
+    dependencies:
+    - name: idf
+      version: '>=6.1'
+    - name: kevincoooool/esp_lcd_st7102
+      require: private
+      version: 1.0.4
+    source:
+      path: ../components/wt_bsp/features/wt_bsp_dsi
+      type: local
+    version: '*'
+  wt_bsp_i2c:
+    dependencies: []
+    source:
+      path: ../components/wt_bsp/features/wt_bsp_i2c
+      type: local
+    version: '*'
+  wt_bsp_rgb:
+    dependencies:
+    - name: idf
+      version: '>=6.1'
+    - name: espressif/led_strip
+      require: private
+      version: ^3.0.3
+    source:
+      path: ../components/wt_bsp/features/wt_bsp_rgb
+      type: local
+    version: '*'
+  wt_bsp_sdmmc:
+    dependencies: []
+    source:
+      path: ../components/wt_bsp/features/wt_bsp_sdmmc
+      type: local
+    version: '*'
+  wt_bsp_touch:
+    dependencies:
+    - name: idf
+      version: '>=6.1'
+    - name: espressif/esp_lcd_touch
+      require: public
+      version: ^1.2.1
+    - name: espressif/esp_lcd_touch_st7123
+      require: private
+      version: 1.0.2
+    source:
+      path: ../components/wt_bsp/features/wt_bsp_touch
+      type: local
+    version: '*'
+direct_dependencies:
+- espressif/esp_video
+- idf
+- lvgl/lvgl
+- media_avi
+- wt_bsp_button
+- wt_bsp_csi
+- wt_bsp_dsi
+- wt_bsp_i2c
+- wt_bsp_rgb
+- wt_bsp_sdmmc
+- wt_bsp_touch
+manifest_hash: aa5f50372d2c8ecba210ff2540d581eb5a2c8144d150db89112f5b1dee14f3b9
+target: esp32p4
+version: 3.0.0

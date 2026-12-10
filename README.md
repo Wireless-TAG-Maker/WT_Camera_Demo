@@ -1,10 +1,11 @@
 # Wireless-Tag TINY 工厂固件
 
-每块板有独立的 ESP-IDF 工程、配置和固件。本仓库包含三个板型的引脚定义、外设驱动和媒体处理源码。安装 ESP-IDF v6.1 后即可从本仓库编译。
+每块板有独立的 ESP-IDF 工程、配置和固件。本仓库包含四个板型的引脚定义、外设驱动和媒体处理源码。安装 ESP-IDF v6.1 后即可从本仓库编译。
 
 | 工程目录 | 固件运行芯片 | 默认功能 |
 | --- | --- | --- |
 | `WT9932P4-TINY/` | ESP32-P4 v1.x，最低 v1.0 | SC2336 实时预览、拍照、录像与延时摄影、SD 文件浏览、照片查看和录像回放、ST7102 显示、ST7123 触摸、RGB 调色 |
+| `WT9932P4X-TINY/` | ESP32-P4 v3.x，最低 v3.0 | 本地相机、SD 文件浏览和回放，可切换高速与宽视野取景 |
 | `WT9932P4C61-TINY/` | ESP32-P4，最低 v3.1 | P4 外设测试，加板载 ESP32-C61 的 Wi-Fi 配网、连接状态和网络时间 |
 | `WT9932S31-TINY/` | ESP32-S31 | GC2145 采集、SD 卡检测、SW2 与 RGB 诊断、J1 的 MJPEG UVC 和 CDC ACM |
 
@@ -25,6 +26,7 @@ idf.py --version
 
 ```bash
 idf.py -C WT9932P4-TINY build
+idf.py -C WT9932P4X-TINY build
 idf.py -C WT9932P4C61-TINY build
 idf.py --preview -C WT9932S31-TINY build
 ```
@@ -38,40 +40,42 @@ idf.py --preview -C WT9932S31-TINY build
 | 工程 | 应用固件（相对仓库根目录） |
 | --- | --- |
 | WT9932P4-TINY | `WT9932P4-TINY/build/wt9932p4_tiny_factory.bin` |
+| WT9932P4X-TINY | `WT9932P4X-TINY/build/wt9932p4x_tiny_factory.bin` |
 | WT9932P4C61-TINY | `WT9932P4C61-TINY/build/wt9932p4c61_tiny_factory.bin` |
 | WT9932S31-TINY | `WT9932S31-TINY/build/wt9932s31_tiny_factory.bin` |
 
-每块板的 `build/flasher_args.json` 列出 bootloader、分区表和应用镜像的文件与烧录地址。三个工程均使用 16 MiB Flash 和 4 MiB factory 应用分区。两款 P4 支持的芯片修订范围不同，烧录时使用同一板型目录下的一套镜像。
+每块板的 `build/flasher_args.json` 列出 bootloader、分区表和应用镜像的文件与烧录地址。各工程均使用 16 MiB Flash 和 4 MiB factory 应用分区。P4 系列的固件按芯片修订版和板载外设区分，烧录时使用同一板型目录下的一套镜像。
 
 ## 工程目录解析
 
 ```text
 wt_factory/
 ├── WT9932P4-TINY/         P4 工程，main/ 启动共用的 P4 工厂界面
+├── WT9932P4X-TINY/        P4 v3.x 本地相机工程，main/ 启动共用的 P4 工厂界面
 ├── WT9932P4C61-TINY/      P4 主控工程，main/ 增加 C61 配网、DNS、HTTP 和配网页
 ├── WT9932S31-TINY/        S31 工程，main/ 管理 DVP 采集、可选录像和 USB CDC 命令
 ├── components/
-│   ├── wt_bsp/            板级支持。boards/ 定义三块板的引脚和外设，features/ 提供对应驱动
-│   ├── factory_io/        三板共用的 SD 卡挂载、容量查询和 RGB 灯控制
-│   ├── factory_p4/        两款 P4 的显示、触摸、相机预览、PPA 缩放和界面资源
+│   ├── wt_bsp/            板级支持。boards/ 定义各板型的引脚和外设，features/ 提供对应驱动
+│   ├── factory_io/        各板共用的 SD 卡挂载、容量查询和 RGB 灯控制
+│   ├── factory_p4/        P4 系列的显示、触摸、相机预览、PPA 缩放和界面资源
 │   ├── factory_video/     S31 和启用 UVC 的 P4 使用的 JPEG 编码与 USB 视频接口
 │   ├── media_jpeg_encoder/ 硬件 JPEG 编码
-│   ├── media_avi/         两款 P4 和 S31 共用的 MJPEG AVI 封装
+│   ├── media_avi/         P4 系列和 S31 共用的 MJPEG AVI 封装
 │   └── wt_pipeline/       编码和封装组件共用的媒体帧及处理接口
 └── cmake/                 共用构建入口、默认配置和 Flash 分区表
 ```
 
 **单板工程入口。** 每个板型目录的 `CMakeLists.txt` 指定板型并加载 `cmake/factory.cmake`，应用从该板 `main/main.c` 的 `app_main()` 启动。修改 P4 共用界面从 `components/factory_p4/` 入手，修改手机配网页编辑 `WT9932P4C61-TINY/main/portal.html`，修改 S31 录像逻辑编辑 `WT9932S31-TINY/main/recorder.c`。
 
-**默认配置。** 首次生成一块板的 `sdkconfig` 时，构建系统依次加载 `components/wt_bsp/boards/<板型>/sdkconfig.defaults`、`cmake/sdkconfig.common`、两款 P4 专用的 `cmake/sdkconfig.p4`，最后加载该工程自己的 `sdkconfig.defaults`。三板共用的分区表在 `cmake/partitions.csv`。
+**默认配置。** 首次生成一块板的 `sdkconfig` 时，构建系统依次加载 `components/wt_bsp/boards/<板型>/sdkconfig.defaults`、`cmake/sdkconfig.common`、P4 系列专用的 `cmake/sdkconfig.p4`，最后加载该工程自己的 `sdkconfig.defaults`。各板共用的分区表在 `cmake/partitions.csv`。
 
 **USB 视频。** `factory_video` 借用相机 DMA 帧进行硬件 JPEG 编码，USB 异步传输使用独立缓冲区。USB VID/PID 在 `menuconfig` 的 `Factory USB device` 中配置，默认使用 TinyUSB 开发标识。S31 启用录像后会编入仓库内的 `media_avi` 组件。
 
 **构建生成目录。** 每个工程各自生成 `sdkconfig`、`managed_components/` 和 `build/`，分别保存本地配置、下载的组件和构建产物。复制到其他工作目录时，保持板型目录、`components/` 和 `cmake/` 的相对位置即可。
 
-## 两款 P4
+## P4 系列
 
-两款 P4 开机时先在白底中央显示启明云端 Logo，同时探测 SD 卡和触摸。Logo 按屏宽的约 62% 等比显示，原色至少停留 1 秒，再用 400 ms 变暗、650 ms 淡出，随后进入厂测首页。启动图跟随本机保存的语言，英文模式使用 Wireless-Tag 英文图稿。两份启动图均来自 Carplay-P4X-TINY 项目提供的品牌原图，固件直接从 Flash 读取本仓库的像素资源。
+P4 系列开机时先在白底中央显示启明云端 Logo，同时探测 SD 卡和触摸。Logo 按屏宽的约 62% 等比显示，原色至少停留 1 秒，再用 400 ms 变暗、650 ms 淡出，随后进入厂测首页。启动图跟随本机保存的语言，英文模式使用 Wireless-Tag 英文图稿。两份启动图均来自 Carplay-P4X-TINY 项目提供的品牌原图，固件直接从 Flash 读取本仓库的像素资源。
 
 首页右上角的语言按钮显示可切换的语言。点 **EN** 切换到英文，点 **中文** 切回简体中文。首页、全屏相机、SD 文件浏览和无线详情共用此设置，选择会立即生效并保存到 NVS。首次启动默认用中文；可在 `menuconfig → Component config → P4 factory → Use English as the initial display language` 修改出厂默认值。
 
@@ -79,22 +83,22 @@ wt_factory/
 
 | 屏幕预览档位 | 传感器输出 | 进入缩放的窗口 |
 | --- | --- | --- |
-| WT9932P4C61-TINY 默认高速档 | 1280×720 RAW10，60 FPS，传感器中央取景 | 960×720 |
-| WT9932P4-TINY 默认、WT9932P4C61-TINY 可选宽视野档 | 1920×1080 RAW8，30 FPS | 1440×1080 |
+| WT9932P4X-TINY 和 WT9932P4C61-TINY 默认高速档 | 1280×720 RAW10，60 FPS，传感器中央取景 | 960×720 |
+| WT9932P4-TINY 固定，WT9932P4X-TINY 和 WT9932P4C61-TINY 可选宽视野档 | 1920×1080 RAW8，30 FPS | 1440×1080 |
 
-WT9932P4C61-TINY 在 ISP 输出 RGB565 前完成裁剪，WT9932P4-TINY 由 PPA 从整帧选取窗口。两个板型都用 PPA 把窗口缩至首页取景框尺寸。高速档全屏预览从 720 行中每三行取一行，PPA 将图像按竖条缩放、旋转，直接铺满 480×640，再叠加相机控件。该取样仅用于实时显示，细纹理可能比保存的影像更软。宽视野档沿用两级缩放，经过 540×405 中间图后再旋转到屏幕。
+WT9932P4X-TINY 和 WT9932P4C61-TINY 在 ISP 输出 RGB565 前完成裁剪，WT9932P4-TINY 由 PPA 从整帧选取窗口。三个板型都用 PPA 把窗口缩至首页取景框尺寸。高速档全屏预览从 720 行中每三行取一行，PPA 将图像按竖条缩放、旋转，直接铺满 480×640，再叠加相机控件。该取样仅用于实时显示，细纹理可能比保存的影像更软。宽视野档沿用两级缩放，经过 540×405 中间图后再旋转到屏幕。
 
 首页 FPS 统计屏幕实际显示的新相机帧。串口的 `Preview dashboard` 和 `Preview fullscreen` 分别记录首页和全屏的显示 FPS、主循环的 CSI 取帧率和 DPI 扫描频率。比较两个视图时，分别停留至少 15 秒，使用连续的 5 秒统计窗口。USB 视频配置下，首页统计采集帧率。
 
-在 WT9932P4C61-TINY 的全屏相机中，点右上角齿轮，在 **取景档位（Preview mode）** 选择 **高速** 或 **宽视野**。高速档适合跟拍运动，宽视野档可纳入更多场景。选择后相机会短暂停顿，随后回到当前拍摄模式。首页、拍照、录像和延时摄影共用这项选择，重启后保留。倒计时、拍摄或保存期间，请等相机回到待机再换档。WT9932P4-TINY 的本地取景固定为宽视野档。
+在 WT9932P4X-TINY 或 WT9932P4C61-TINY 的全屏相机中，点右上角齿轮，在 **取景档位（Preview mode）** 选择 **高速** 或 **宽视野**。高速档适合跟拍运动，宽视野档可纳入更多场景。选择后相机会短暂停顿，随后回到当前拍摄模式。首页、拍照、录像和延时摄影共用这项选择，重启后保留。倒计时、拍摄或保存期间，请等相机回到待机再换档。WT9932P4-TINY 的本地取景固定为宽视野档。
 
-P4C61 出厂默认高速档，沿用 Geekheart 的 SC2336 720p60 时序，初始曝光限制为 744 行，随后使用自动曝光。构建时的 `menuconfig → Component config → P4 factory → Use 720p60 as the initial viewfinder profile` 只决定设备尚未保存选择时的初始档位。
+P4X 和 P4C61 出厂默认高速档，沿用 Geekheart 的 SC2336 720p60 时序，初始曝光限制为 744 行，随后使用自动曝光。构建时的 `menuconfig → Component config → P4 factory → Use 720p60 as the initial viewfinder profile` 只决定设备尚未保存选择时的初始档位。
 
 **RGB 调色（RGB mixer）** 的三个滑块分别控制 0 至 255 的通道亮度，色块、十六进制颜色和通道数值随成功写入的灯色同步。**存储卡（Storage）** 以十进制 GB 显示 SD 卡总容量和可用容量，保留一位小数（1 GB = 1,000,000,000 字节）。进度条显示已用比例。SD 挂载失败时保留卡上数据。启动时分别探测 DSI 屏、触摸、相机和 SD 卡。为避免空屏座阻塞其余检测，ST7102 的 DSI 读 ID 在 200 ms 后超时。
 
 | 启动检测 | RGB |
 | --- | --- |
-| 屏、相机、SD 均可用 | P4-TINY 熄灭，P4C61-TINY 绿色 |
+| 屏、相机、SD 均可用 | P4-TINY 和 P4X-TINY 熄灭，P4C61-TINY 绿色 |
 | 三者均不可用 | 红色 |
 | 屏幕缺失 | 粉色 |
 | 摄像头缺失或持续无帧 | 蓝色 |
@@ -123,11 +127,19 @@ P4C61 出厂默认高速档，沿用 Geekheart 的 SC2336 720p60 时序，初始
 - 也可以随时点屏幕左右两侧中线的箭头切换同目录照片，每张照片打开时都会恢复整图。轻点照片可隐藏或显示控件，左上返回键回到当前照片所在的列表页。图库支持基线 JPEG（最多 16 兆像素）和最高 8 位的 PNG（最多 2 兆像素、4 MiB）。
 - 拍摄文件存放在 `/sdcard/DCIM/`，文件名形如 `IMG00001.JPG`、`VID00002.AVI`。点 AVI 即可在板上全屏回放，画面方向与相机取景一致。普通录像按文件记录的帧率播放，延时摄影按成片的 10 FPS 播放。底部按钮可暂停、继续或从头重播，拖动进度条可跳到指定位置。轻点画面可收起或显示控件，左上角返回原目录页。
 
-相机代码在 `components/factory_p4/`。界面布局及双语文案在 `panel_camera_view.c`，导航和倒计时在 `panel_shutter.c`，各拍摄模式的参数和 NVS 存取在 `panel_camera_prefs.c`。P4C61 的全局取景档位由 `panel_preview_mode.c` 读写，`factory_p4.c` 负责切换传感器和 ISP，确认收到新档位的首帧后再保存。采集排程与后台编码在 `panel_capture.c`，SD 文件命名、分段和封装在 `panel_capture_file.c`。全屏时 `panel_scanout.c` 用 PPA 将 LVGL 的透明控件与旋转后的实时图像合成到 LCD 缓冲。
+相机代码在 `components/factory_p4/`。界面布局及双语文案在 `panel_camera_view.c`，导航和倒计时在 `panel_shutter.c`，各拍摄模式的参数和 NVS 存取在 `panel_camera_prefs.c`。P4X 和 P4C61 的全局取景档位由 `panel_preview_mode.c` 读写，`factory_p4.c` 负责切换传感器和 ISP，确认收到新档位的首帧后再保存。采集排程与后台编码在 `panel_capture.c`，SD 文件命名、分段和封装在 `panel_capture_file.c`。全屏时 `panel_scanout.c` 用 PPA 将 LVGL 的透明控件与旋转后的实时图像合成到 LCD 缓冲。
 
 回放时，`panel_video_reader.c` 按 AVI 索引从 SD 卡读取单帧，用硬件 JPEG 解码器和 PPA 生成竖屏画面。`panel_playback.c` 按文件时间轴调度解码并处理跳转，`panel_video_view.c` 显示画面和播放控件。读卡、解码或刷新耗时较长时，播放器会跳帧以保持原片时长。
 
-开机后才插卡时，点首页存储卡上的 **重试（Retry）** 重新识别。两款 P4 通过 4 线 SDMMC 与卡协商，支持 High Speed 的卡最高使用 40 MHz。启动串口会输出实际总线频率和卡容量。
+开机后才插卡时，点首页存储卡上的 **重试（Retry）** 重新识别。P4 系列通过 4 线 SDMMC 与卡协商，支持 High Speed 的卡最高使用 40 MHz。启动串口会输出实际总线频率和卡容量。
+
+WT9932P4-TINY 和 WT9932P4X-TINY 的 J5 microSD 卡槽及配套阻容出厂未焊。在这两款板上使用拍摄保存和 SD 卡回放前，请先确认实板已装齐这些器件。
+
+### P4X 实板验证
+
+在 ESP32-P4 v3.2、SC2336 和 480×640 屏幕的样板上，高速档首页连续两个约 5 秒的窗口分别显示 59.99 和 60.01 FPS。带拍照控件的全屏取景在 6.20 秒内显示 365 个新帧（58.85 FPS）。通过全屏设置切到宽视野档后，6.20 秒内显示 186 个新帧（30.00 FPS），随后可切回高速档。
+
+使用 960×720 和 1440×1080 的 MJPEG AVI 内置测试帧，实板解码后的色块和旋转方向均正确。另一块装有 microSD 卡的 P4X 样板运行同一版正式固件，成功以四线 40 MHz 挂载 31.9 GB 的卡，同时识别屏幕、触摸和相机，首页取景约 60 FPS。
 
 ### P4C61 无线配网
 
@@ -182,4 +194,4 @@ J2 提供供电、烧录和日志，J1 提供 UVC Bulk 摄像头和 CDC 诊断�
 
 显示界面的中文字体和相机字形取自 Noto Sans SC 和思源黑体，均以 SIL Open Font License 1.1 授权，固件只内置界面用到的字形。[字体许可证](components/factory_p4/assets/camera/LICENSE-font.txt)
 
-仓库内的板级驱动、媒体处理接口、JPEG 编码和 AVI 封装源自 Wireless-Tag 的 Geekheart BSP，按三个工厂工程的需要收录。原始版权声明随源码保留。[上游许可证](components/wt_bsp/LICENSE) · [来源版本](https://github.com/geekheart/WT_BSP/tree/d034e64b41d7958cf2d333e9bed1fb06a11fe43a)
+仓库内的板级驱动、媒体处理接口、JPEG 编码和 AVI 封装源自 Wireless-Tag 的 Geekheart BSP，按本仓库各工厂工程的需要收录。原始版权声明随源码保留。[上游许可证](components/wt_bsp/LICENSE) · [来源版本](https://github.com/geekheart/WT_BSP/tree/d034e64b41d7958cf2d333e9bed1fb06a11fe43a)

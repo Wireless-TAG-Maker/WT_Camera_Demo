@@ -7,7 +7,7 @@
 #include "esp_err.h"
 #include "sdkconfig.h"
 
-#if CONFIG_WT_BSP_BOARD_WT9932P4C61_TINY && !CONFIG_WT_FACTORY_P4_UVC
+#if CONFIG_WT_FACTORY_P4_SELECTABLE_PREVIEW
 #define PANEL_PREVIEW_SELECTABLE 1
 
 /* Load before initializing the panel or CSI. Only the camera owner changes

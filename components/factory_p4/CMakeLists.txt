@@ -8,7 +8,7 @@ if(NOT CONFIG_WT_FACTORY_P4_UVC)
     list(APPEND sources panel_scanout.c panel_capture.c panel_capture_file.c panel_shutter.c
          panel_camera_prefs.c panel_camera_view.c panel_preview_hint.c)
 endif()
-if(CONFIG_WT_BSP_BOARD_WT9932P4C61_TINY AND NOT CONFIG_WT_FACTORY_P4_UVC)
+if(CONFIG_WT_FACTORY_P4_SELECTABLE_PREVIEW)
     list(APPEND sources sc2336_preview.c)
 endif()
 idf_component_register(SRCS ${sources}
@@ -18,7 +18,7 @@ idf_component_register(SRCS ${sources}
                        PRIV_REQUIRES ${requires} REQUIRED_IDF_TARGETS esp32p4)
 # Only the P4 factory carries this IDF 6.1 workaround for an unplugged DSI panel.
 target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lcd_panel_io_rx_param")
-if(CONFIG_WT_BSP_BOARD_WT9932P4C61_TINY AND NOT CONFIG_WT_FACTORY_P4_UVC)
+if(CONFIG_WT_FACTORY_P4_SELECTABLE_PREVIEW)
     target_link_options(${COMPONENT_LIB} INTERFACE
         "-Wl,--wrap=esp_cam_sensor_set_format" "-Wl,-u,__wrap_esp_cam_sensor_set_format")
 endif()

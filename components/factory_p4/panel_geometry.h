@@ -35,8 +35,8 @@ enum {
 #define PANEL_CROP_W PANEL_CROP_WIDTH(P4_CAMERA_HEIGHT)
 #define PANEL_CROP_X ((P4_CAMERA_WIDTH - PANEL_CROP_W) / 2)
 
-/* This board has a rev. 3 P4 with ISP crop. Older P4s crop at PPA input. */
-#if CONFIG_WT_BSP_BOARD_WT9932P4C61_TINY && !CONFIG_WT_FACTORY_P4_UVC
+/* Rev. 3 P4 viewfinders can crop in the ISP. Older P4s crop at PPA input. */
+#if PANEL_PREVIEW_SELECTABLE
 #define PANEL_ISP_CROP 1
 #define PANEL_BUFFER_WIDTH(width, height) PANEL_CROP_WIDTH(height)
 #else
