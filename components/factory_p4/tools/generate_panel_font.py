@@ -10,7 +10,7 @@ COMPONENT = Path(__file__).resolve().parents[1]
 ASSETS = COMPONENT / "assets"
 # Match the built-in Montserrat metrics so mixed labels and touch targets retain their layout.
 METRICS = {14: (16, 3), 20: (22, 4), 28: (30, 5), 36: (40, 7)}
-TEXT_MODULES = ["panel_ui.c", "panel_mixer.c", "panel_files.c", "panel_photo_canvas.c", "panel_wireless.c"]
+TEXT_MODULES = ["panel_ui.c", "panel_mixer.c", "panel_files.c", "panel_photo_canvas.c", "panel_video_view.c", "panel_wireless.c"]
 
 
 def ui_codepoints():

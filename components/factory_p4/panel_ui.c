@@ -8,6 +8,7 @@
 #include "panel_mixer.h"
 #include "panel_photo_canvas.h"
 #include "panel_scanout.h"
+#include "panel_video_view.h"
 #include "panel_widgets.h"
 #include "panel_wireless.h"
 
@@ -681,4 +682,7 @@ void panel_ui_poll(void)
         present(NULL, view);
     }
 #endif
+    /* A full playback redraw can take longer than a CSI frame period. With
+       CSI already queued, acquisition no longer blocks this task for idle. */
+    if (panel_video_view_active()) vTaskDelay(1);
 }

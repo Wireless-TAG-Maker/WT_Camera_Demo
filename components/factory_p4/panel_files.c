@@ -1,5 +1,5 @@
 /** @file panel_files.c
- *  @brief Browse SD folders and page through their photos from the factory panel.
+ *  @brief Browse SD folders, view photos and play recorded videos.
  */
 #include "panel_files.h"
 #include "panel_language.h"
@@ -20,6 +20,7 @@
 #include "freertos/task.h"
 #include "panel_photo_view.h"
 #include "panel_photo_canvas.h"
+#include "panel_video_view.h"
 #include "panel_widgets.h"
 
 enum {
@@ -74,6 +75,12 @@ static char *child_path(const char *dir, const char *name)
 static bool visible_name(const char *name)
 {
     return name[0] && strcmp(name, ".") && strcmp(name, "..") && !strpbrk(name, "/\\");
+}
+
+static bool video_name(const char *name)
+{
+    const char *extension = strrchr(name, '.');
+    return extension && !strcasecmp(extension, ".avi");
 }
 
 static void read_directory(file_job_t *job)
@@ -346,8 +353,16 @@ static void select_entry(lv_event_t *event)
         set_layout(true);
         show_nav(true, true);
         submit(READ_PHOTO);
+    } else if (video_name(row->name)) {
+        char *path = child_path(s_directory, row->name);
+        if (path) {
+            panel_video_view_open(s_screen, path);
+            free(path);
+        } else {
+            note(panel_text("内存不足", "Not enough memory"));
+        }
     } else {
-        note(panel_text("没有预览，可查看 JPG / PNG", "No preview. Open JPG / PNG files."));
+        note(panel_text("没有预览，可查看 JPG / PNG / AVI", "No preview. Open JPG / PNG / AVI files."));
     }
 }
 
@@ -369,7 +384,8 @@ static void display_list(file_job_t *job)
     for (unsigned i = 0; i < job->count; ++i) {
         file_entry_t *entry = &s_rows[i];
         const bool photo = !entry->directory && panel_photo_supported(entry->name);
-        const bool opens = entry->directory || photo;
+        const bool video = !entry->directory && video_name(entry->name);
+        const bool opens = entry->directory || photo || video;
         const char *ext = strrchr(entry->name, '.');
         const lv_image_dsc_t *art = &gallery_icon_file;
         const char *type = panel_text("文件", "File");
@@ -380,7 +396,7 @@ static void display_list(file_job_t *job)
             art = &gallery_icon_photo;
             type = !strcasecmp(ext, ".png") ? panel_text("PNG 照片", "PNG photo")
                                              : panel_text("JPEG 照片", "JPEG photo");
-        } else if (ext && !strcasecmp(ext, ".avi")) {
+        } else if (video) {
             art = &gallery_icon_video;
             type = panel_text("AVI 视频", "AVI video");
         }
@@ -461,6 +477,7 @@ static void poll_job(lv_timer_t *timer)
 void panel_files_close(void)
 {
     if (!s_screen) return;
+    panel_video_view_close();
     cancel_request();
     void (*back)(void) = s_back;
     lv_obj_t *old = s_screen;
