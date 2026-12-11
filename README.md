@@ -33,7 +33,11 @@ idf.py --preview -C WT9932S31-TINY build
 
 首次构建时，ESP-IDF 组件管理器会按该板的 `dependencies.lock` 解析依赖，从乐鑫组件仓库获取所需的组件（如 `esp_video`、LVGL、TinyUSB 或 ESP-Hosted）。缺少本地缓存时需要联网。
 
-默认配置即可编译。需要切换相机模式或启用 S31 录像时，将对应命令末尾的 `build` 换成 `menuconfig`，保存退出后再执行原构建命令。修改只写入所选板型的 `sdkconfig`。
+这四条命令默认生成 Release 固件。应用按性能优化（`-O2`），bootloader 按体积优化（`-Os`）。应用和 bootloader 的 Release 编译均关闭 DWARF 调试信息，链接时也会移除预编译库带入的调试信息。ELF 保留函数符号，可用于查找函数地址。厂测串口日志和运行时断言继续生效。
+
+需要切换相机模式或启用 S31 录像时，将对应命令末尾的 `build` 换成 `menuconfig`，保存退出后再执行原构建命令。修改只写入所选板型的 `sdkconfig`。
+
+若曾在 `menuconfig` 手动选择 Debug，可在 `Compiler options → Optimization Level` 选 `Optimize for performance (-O2)` 恢复应用发布配置，在 `Bootloader config → Bootloader optimization Level` 选 `Size` 恢复 bootloader 发布配置。选择 Debug 会为对应的应用或 bootloader 保留源码级调试信息。
 
 ### 3. 找到编译产物
 

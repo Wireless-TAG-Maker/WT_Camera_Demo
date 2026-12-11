@@ -27,3 +27,8 @@ endif()
 list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_SOURCE_DIR}/sdkconfig.defaults" ${factory_overrides})
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 idf_build_set_property(MINIMAL_BUILD ON)
+
+# Apply the same flags when IDF configures components in the app and in its
+# separate bootloader project, after each project's Kconfig has been loaded.
+set(CMAKE_PROJECT_esp-idf_INCLUDE "${CMAKE_CURRENT_LIST_DIR}/release.cmake")
+idf_build_set_property(EXTRA_CMAKE_ARGS "-DCMAKE_PROJECT_esp-idf_INCLUDE=${CMAKE_PROJECT_esp-idf_INCLUDE}" APPEND)
