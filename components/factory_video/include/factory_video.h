@@ -1,6 +1,6 @@
 /**
  * @file factory_video.h
- * @brief A single JPEG producer feeding a high-speed bulk UVC device.
+ * @brief A single JPEG producer feeding a high-speed UVC device.
  */
 #pragma once
 
@@ -54,10 +54,11 @@ esp_err_t factory_usb_start(void);
 /** @brief Return true once the host has configured USB during this boot. */
 bool factory_usb_seen_host(void);
 
-/** @brief Return true if a host is streaming and the transfer slot is free. */
+/** @brief Return true when the producer should encode a frame for the USB host. */
 bool factory_usb_wants_frame(void);
 
-/** @brief Copy a frame into the USB-owned slot, dropping it if the host is busy.
+/** @brief Copy a frame into the USB-owned slot. S31 waits up to one frame period
+ * for the preceding transfer; P4 drops the frame if the slot is busy.
  * @param jpeg Borrowed encoded view, reusable immediately after return.
  */
 void factory_usb_publish(const factory_jpeg_t *jpeg);

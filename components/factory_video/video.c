@@ -11,6 +11,7 @@
 #include "esp_private/usb_phy.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "jpeg_encoder.h"
 #include "tusb.h"
@@ -33,8 +34,12 @@ static media_jpeg_encoder_t s_encoder = {
     .output_capacity = sizeof(s_encoded),
 };
 static wt_pipeline_processor_t s_node;
-enum slot_state { EMPTY, COPYING, READY, IN_FLIGHT };
-static atomic_int s_slot;
+/* The producer owns the transfer buffer from take until publication. The USB
+   task returns it after completion, cancellation or discarding a queued frame. */
+static StaticSemaphore_t s_transfer_storage;
+static SemaphoreHandle_t s_transfer_free;
+static atomic_bool s_ready;
+static bool s_in_flight; /* Only accessed from the TinyUSB task and its callbacks. */
 static atomic_bool s_mounted_once;
 static atomic_bool s_streaming;
 static size_t s_length;
@@ -86,8 +91,10 @@ esp_err_t factory_video_encode(const void *data, size_t size, factory_jpeg_t *jp
 
 static void retire_transfer(void)
 {
-    int state = IN_FLIGHT;
-    atomic_compare_exchange_strong(&s_slot, &state, EMPTY);
+    if (s_in_flight) {
+        s_in_flight = false;
+        xSemaphoreGive(s_transfer_free);
+    }
 }
 
 void tud_mount_cb(void)
@@ -129,24 +136,34 @@ int tud_video_commit_cb(uint_fast8_t control, uint_fast8_t stream,
 static void usb_task(void *arg)
 {
     (void)arg;
+#if CONFIG_IDF_TARGET_ESP32P4
     int64_t next_frame = 0;
+#endif
     for (;;) {
         tud_task_ext(2, false);
         bool active = tud_mounted() && tud_video_n_streaming(0, 0);
         atomic_store(&s_streaming, active);
         if (!active) {
-            int state = READY;
-            atomic_compare_exchange_strong(&s_slot, &state, EMPTY);
+            if (atomic_exchange(&s_ready, false)) {
+                xSemaphoreGive(s_transfer_free);
+            }
             continue;
         }
+#if CONFIG_IDF_TARGET_ESP32P4
         int64_t now = esp_timer_get_time();
-        int state = READY;
-        if (now >= next_frame && atomic_compare_exchange_strong(&s_slot, &state, IN_FLIGHT)) {
-            if (tud_video_n_frame_xfer(0, 0, s_transfer, s_length)) {
-                next_frame = now + 1000000 / FACTORY_VIDEO_FPS;
-            } else {
+        if (now < next_frame) {
+            continue;
+        }
+#endif
+        if (atomic_exchange(&s_ready, false)) {
+            s_in_flight = true;
+            if (!tud_video_n_frame_xfer(0, 0, s_transfer, s_length)) {
                 retire_transfer();
+                continue;
             }
+#if CONFIG_IDF_TARGET_ESP32P4
+            next_frame = now + 1000000 / FACTORY_VIDEO_FPS;
+#endif
         }
     }
 }
@@ -166,6 +183,8 @@ esp_err_t factory_usb_start(void)
         ESP_ERROR_CHECK_WITHOUT_ABORT(usb_del_phy(s_phy));
         return ESP_FAIL;
     }
+    s_transfer_free = xSemaphoreCreateBinaryStatic(&s_transfer_storage);
+    xSemaphoreGive(s_transfer_free);
     /* A static task and buffers live as long as TinyUSB's device callbacks. */
     if (!xTaskCreateStaticPinnedToCore(usb_task, "factory_usb", sizeof(s_stack), NULL, 5, s_stack, &s_task,
                                        0)) {
@@ -183,19 +202,32 @@ bool factory_usb_seen_host(void)
 
 bool factory_usb_wants_frame(void)
 {
-    return atomic_load(&s_streaming) && atomic_load(&s_slot) == EMPTY;
+#if CONFIG_IDF_TARGET_ESP32S31
+    /* A DVP frame can be encoded while USB is sending the previous JPEG. */
+    return atomic_load(&s_streaming);
+#else
+    return atomic_load(&s_streaming) && uxSemaphoreGetCount(s_transfer_free) != 0;
+#endif
 }
 
 void factory_usb_publish(const factory_jpeg_t *jpeg)
 {
-    int state = EMPTY;
+#if CONFIG_IDF_TARGET_ESP32S31
+    const TickType_t wait = pdMS_TO_TICKS(1000U / FACTORY_VIDEO_FPS);
+#else
+    const TickType_t wait = 0;
+#endif
     if (!jpeg || !jpeg->data || !jpeg->size || jpeg->size > sizeof(s_transfer) ||
-        !atomic_compare_exchange_strong(&s_slot, &state, COPYING)) {
+        !atomic_load(&s_streaming) || !xSemaphoreTake(s_transfer_free, wait)) {
+        return;
+    }
+    if (!atomic_load(&s_streaming)) {
+        xSemaphoreGive(s_transfer_free);
         return;
     }
     memcpy(s_transfer, jpeg->data, jpeg->size);
     s_length = jpeg->size;
-    atomic_store(&s_slot, READY);
+    atomic_store(&s_ready, true);
 }
 
 #if CFG_TUD_CDC

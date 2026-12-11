@@ -91,16 +91,19 @@ static bool check_disk(void)
     return factory_disk_info(&disk) == ESP_OK;
 }
 
-static esp_err_t read_frame(wt_bsp_dvp_t dvp, bool encode, factory_jpeg_t *jpeg)
+static esp_err_t read_frame(wt_bsp_dvp_t dvp, bool encoder, bool record, factory_jpeg_t *jpeg)
 {
     wt_bsp_dvp_frame_t frame;
-    esp_err_t err = wt_bsp_dvp_acquire_frame(dvp, &frame, 1);
+    /* Wake on DVP completion; a missing frame must still let the factory
+       loop service the button, card status and recording transitions. */
+    const unsigned frame_wait_ms = (1000U + FACTORY_VIDEO_FPS - 1U) / FACTORY_VIDEO_FPS;
+    esp_err_t err = wt_bsp_dvp_acquire_frame(dvp, &frame, frame_wait_ms);
     if (err != ESP_OK) {
         return err;
     }
     if (frame.size != FACTORY_VIDEO_WIDTH * FACTORY_VIDEO_HEIGHT * 2) {
         err = ESP_ERR_INVALID_SIZE;
-    } else if (encode) {
+    } else if (encoder && (record || factory_usb_wants_frame())) {
         err = factory_video_encode(frame.data, frame.size, jpeg);
     }
     esp_err_t released = wt_bsp_dvp_release_frame(dvp);
@@ -163,19 +166,20 @@ void app_main(void)
         if (!was_usb && state.usb) {
             ESP_LOGI(TAG, "USB configured; completed recordings available on CDC");
         }
-        const bool send = state.usb && factory_usb_wants_frame();
+        esp_err_t frame_err = ESP_ERR_INVALID_STATE;
         if (capture) {
             factory_jpeg_t jpeg = {0};
-            esp_err_t err = read_frame(dvp, encoder && (record || send), &jpeg);
-            if (err == ESP_OK) {
+            frame_err = read_frame(dvp, encoder, record, &jpeg);
+            now = esp_timer_get_time();
+            if (frame_err == ESP_OK) {
                 last_frame = now;
-            } else if (err != ESP_ERR_TIMEOUT && now >= next_camera_log) {
-                ESP_LOGW(TAG, "Capture or JPEG: %s", esp_err_to_name(err));
+            } else if (frame_err != ESP_ERR_TIMEOUT && now >= next_camera_log) {
+                ESP_LOGW(TAG, "Capture or JPEG: %s", esp_err_to_name(frame_err));
                 next_camera_log = now + 2000000;
             }
-            state.camera_ok = encoder && (err == ESP_OK || err == ESP_ERR_TIMEOUT) && last_frame &&
+            state.camera_ok = encoder && (frame_err == ESP_OK || frame_err == ESP_ERR_TIMEOUT) && last_frame &&
                               now - last_frame < 1500000;
-            if (jpeg.data && send) {
+            if (jpeg.data && state.usb) {
                 factory_usb_publish(&jpeg);
             }
 #if CONFIG_WT_FACTORY_ENABLE_SD_RECORDING
@@ -203,6 +207,8 @@ void app_main(void)
         portENTER_CRITICAL(&s_lock);
         s_snapshot = state;
         portEXIT_CRITICAL(&s_lock);
-        vTaskDelay(pdMS_TO_TICKS(8));
+        if (frame_err != ESP_OK && frame_err != ESP_ERR_TIMEOUT) {
+            vTaskDelay(pdMS_TO_TICKS(8));
+        }
     }
 }
